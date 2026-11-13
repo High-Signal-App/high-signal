@@ -12,6 +12,7 @@ import { withTiming } from './timing.mjs';
 import { isCacheableDocumentRequest } from './worker-cache-policy.mjs';
 import { handlePublicRecordMarkdown } from './public-record-markdown.mjs';
 import { handlePublicRecordHtml } from './public-record-html.mjs';
+import { lookupPublicDocument } from './public-document-cache.mjs';
 
 // Export the existing resources without loading Next's routing/rendering modules.
 export { DOQueueHandler } from './.open-next/.build/durable-objects/queue.js';
@@ -59,12 +60,15 @@ const serve = withTiming(async (request, env, ctx, state) => {
   }
   const response = await serveReaderArtifact(request, env, ctx, READER_BUILD, caches.default);
   if (response) return response;
+  const documentCacheLookup = await lookupPublicDocument(request, caches.default, CACHE_BUILD_ID);
+  if (documentCacheLookup.kind === 'hit')
+    return qualifyPublicSitemap(request, documentCacheLookup.response);
   // Legacy pages, RSC, protected history and unavailable/expired artifacts remain operable.
   const { default: legacy } = await import('./legacy-worker.mjs');
   state.delegated = true;
   return qualifyPublicSitemap(
     request,
-    await legacy.fetch(request, env, ctx, { guardHandled: true })
+    await legacy.fetch(request, env, ctx, { guardHandled: true, documentCacheLookup })
   );
 });
 

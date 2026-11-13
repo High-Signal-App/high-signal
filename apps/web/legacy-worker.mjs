@@ -17,7 +17,6 @@ import {
 } from './agent-edge.mjs';
 import {
   cacheControlForRequest,
-  cacheKeyForRequest,
   clientCacheControlForRequest,
   edgeCacheStatus,
   hasAuthCookie,
@@ -28,6 +27,7 @@ import {
 import { isPublicHtmlPath, normalizePublicPath } from './public-route-registry.mjs';
 import { createCacheSummary } from './cache-summary.mjs';
 import { observeWebRequest } from './app-health.mjs';
+import { lookupPublicDocument } from './public-document-cache.mjs';
 
 export {
   DOQueueHandler,
@@ -186,20 +186,18 @@ const timedFetch = withTiming(async function fetch(request, env, ctx, options = 
   });
   if (markdown) return markdown;
 
-  if (!isCacheableDocumentRequest(request)) {
+  const previousLookup = options.documentCacheLookup;
+  const lookup =
+    previousLookup?.kind === 'miss' &&
+    previousLookup.request === request &&
+    isCacheableDocumentRequest(request)
+      ? previousLookup
+      : await lookupPublicDocument(request, caches.default, CACHE_BUILD_ID);
+  if (lookup.kind === 'ineligible') {
     const response = await openNext.fetch(request, env, ctx);
     return postProcessResponse(request, url, response);
   }
-
-  const cache = caches.default;
-  const cacheKey = cacheKeyForRequest(request, CACHE_BUILD_ID);
-  const cached = await cache.match(cacheKey);
-  if (cached) {
-    const hit = new Response(cached.body, cached);
-    hit.headers.set('Cache-Control', clientCacheControlForRequest(request));
-    hit.headers.set('x-edge-cache', edgeCacheStatus(request, 'HIT'));
-    return hit;
-  }
+  if (lookup.kind === 'hit') return lookup.response;
 
   const response = await qualifyPublicQueryResponse(
     request,
@@ -234,7 +232,7 @@ const timedFetch = withTiming(async function fetch(request, env, ctx, options = 
     statusText: response.statusText,
     headers,
   });
-  ctx.waitUntil(cache.put(cacheKey, cacheable.clone()));
+  ctx.waitUntil(caches.default.put(lookup.key, cacheable.clone()));
   cacheable.headers.set('Cache-Control', clientCacheControlForRequest(request));
   cacheable.headers.set('x-edge-cache', edgeCacheStatus(request, 'MISS'));
   return cacheable;

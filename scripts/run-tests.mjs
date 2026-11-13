@@ -66,6 +66,7 @@ const NODE_SUITES = [
   ['foundry-safe-actions', 'scripts/foundry-safe-actions.test.mjs'],
   ['idempotency-guards', 'scripts/idempotency-guards.test.mjs'],
   ['worker-cache-policy', 'scripts/worker-cache-policy.test.mjs'],
+  ['public-document-cache', 'scripts/public-document-cache.test.mjs'],
   ['worker-routing', 'scripts/worker-routing.test.mjs'],
   ['verify-mcp-consumer', 'scripts/verify-mcp-consumer.test.mjs'],
   ['verify-daily-brief', 'scripts/verify-daily-brief.test.mjs'],

@@ -83,18 +83,8 @@ assert.match(
 );
 assert.match(
   workerSource,
-  /cacheKeyForRequest\(request,\s*CACHE_BUILD_ID\)/,
-  'the versioned Daily Brief cache key must be used for edge reads and writes'
-);
-assert.match(
-  workerSource,
   /\.\/\.open-next\/cache-build-id\.mjs/,
   'the Worker must import the build namespace generated after OpenNext builds'
-);
-assert.match(
-  workerSource,
-  /hit\.headers\.set\(['"]Cache-Control['"], clientCacheControlForRequest\(request\)\)/,
-  'Daily Brief edge hits must not leak the shared-cache TTL to browsers'
 );
 assert.match(
   workerSource,
