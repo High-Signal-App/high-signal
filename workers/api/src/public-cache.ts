@@ -1,7 +1,7 @@
 const PUBLIC_CACHE_CONTROL = 'public, max-age=60, s-maxage=300';
 const PRIVATE_CACHE_CONTROL = 'private, no-store';
 const RETAINED_RECORD_CACHE_PARAM = '__hs_retained_record_cache';
-const RETAINED_RECORD_CACHE_EPOCH = 'retained-record-v2';
+const RETAINED_RECORD_CACHE_EPOCH = 'retained-record-v3';
 const PROOF_CACHE_PARAM = '__hs_proof_cache';
 const PROOF_CACHE_EPOCH = 'retained-origin-v2';
 

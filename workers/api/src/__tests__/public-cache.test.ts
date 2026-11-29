@@ -155,7 +155,7 @@ describe('public API edge cache', () => {
     const cacheUrl = new URL(cache.match.mock.calls[0]![0].url);
     expect(cacheUrl.pathname).toBe('/data/records/ffa11de3b61c32a4');
     expect(cacheUrl.searchParams.get('view')).toBe('full');
-    expect(cacheUrl.searchParams.get('__hs_retained_record_cache')).toBe('retained-record-v2');
+    expect(cacheUrl.searchParams.get('__hs_retained_record_cache')).toBe('retained-record-v3');
     await expect((await cache.match(request))!.json()).resolves.toEqual({
       retainedText: 'old shared report body',
     });
@@ -175,7 +175,7 @@ describe('public API edge cache', () => {
     });
     await handlePublicApiCache(request, next, { cache });
     const key = new URL(cache.match.mock.calls[0]![0].url);
-    expect(key.searchParams.getAll('__hs_retained_record_cache')).toEqual(['retained-record-v2']);
+    expect(key.searchParams.getAll('__hs_retained_record_cache')).toEqual(['retained-record-v3']);
     await handlePublicApiCache(new Request('https://api.highsignal.app/data/records/ev-1'), next, {
       cache,
     });

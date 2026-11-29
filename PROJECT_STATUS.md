@@ -1,6 +1,16 @@
 # high-signal — PROJECT STATUS
 
-Last updated: 2026-11-24
+Last updated: 2026-11-29
+
+## November 29 news data access
+
+Current development prioritizes reliable source collection and retrieval.
+Further ranking, grouping, and editorial analysis work is paused. The Daily
+Brief remains available with edition metadata. The news archive provides
+cursor pagination, publication-time and source filters, and exact retained
+record lookup. Record IDs, canonical URLs, and separate publication,
+ingestion, and capture timestamps support repeat reads and revision checks.
+See the [agent access contract](docs/architecture/data-service-boundary.md#agent-access-boundary).
 
 ## November 24 reviewed company-source refresh
 

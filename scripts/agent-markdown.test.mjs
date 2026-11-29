@@ -263,6 +263,8 @@ assert.deepEqual(catalog.mcp, {
   auth: 'none',
   tools: [
     'get_daily_brief',
+    'list_news',
+    'get_news',
     'get_signal',
     'get_daily_dump',
     'get_source_coverage',

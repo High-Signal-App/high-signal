@@ -227,15 +227,12 @@ also runs its native checks in CI.
 - Agent catalog: `https://highsignal.app/api/ai`
 - OpenAPI: `https://highsignal.app/openapi.json`
 
-The MCP contract exposes eight stable read-only tools: `get_daily_brief`,
-`get_signal`, `get_daily_dump`, `get_source_coverage`, `search_signals`,
-`browse_source`, `get_track_record`, and `get_entity`. They reuse the same
-cached public API reads and Today/Yesterday history boundary as the website.
-The Brief response includes `readerEdition`, the same short, grouped selection
-as the website, including up to two evidence-qualified `ideas` and `trends` each.
-Their practical implication, uncertainty and claim provenance stay attached;
-community discussions are investigation context. Complete `news`, `stocks`,
-`ideas` and `trends` arrays remain available.
+Use `get_daily_brief` for the current edition and its metadata, `list_news`
+for the retained news archive, and `get_news` for one record's text and
+provenance. The archive supports publication-time windows, source filters,
+literal topic and entity matching, and cursor pagination. See the
+[agent access contract](docs/architecture/data-service-boundary.md#agent-access-boundary)
+for timestamps, revision markers, and pagination.
 
 ## Deploy
 - Web → Cloudflare Workers via OpenNext (`.github/workflows/deploy-web.yml`)

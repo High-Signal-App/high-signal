@@ -7,10 +7,11 @@ import {
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { app, type Env } from './app';
+import { newsIdInput, newsListInput } from './lib/news-input';
 import { handlePublicApiCache } from './public-cache';
 
 const MCP_SCHEMA_VERSION = '2';
-const MCP_SERVER_VERSION = '2.0.0';
+const MCP_SERVER_VERSION = '2.1.0';
 const IST_TIME_ZONE = 'Asia/Kolkata';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MCP_ALLOWED_HOSTNAMES = ['api.highsignal.app', 'localhost', '127.0.0.1'];
@@ -28,7 +29,7 @@ export const HIGH_SIGNAL_MCP_SERVER_CARD = {
   name: 'app.highsignal/daily-brief',
   title: 'High Signal',
   description:
-    'Read the evidence-qualified Daily Brief, search published signals, browse source data, inspect signal proofs, and review the public track record.',
+    'Read the Daily Brief, browse collected news and source records, inspect published signal proofs, and review the public track record.',
   version: MCP_SERVER_VERSION,
   websiteUrl: 'https://highsignal.app/api-docs',
   repository: {
@@ -198,7 +199,7 @@ function createHighSignalMcpServer(dependencies: HighSignalMcpDependencies) {
     {
       title: 'Get Daily Brief',
       description:
-        'Return the High Signal brief for today or yesterday in India Standard Time. Start with data.readerEdition: news contains the same short, grouped selection as the website (each story has separately attributed related reports); signals contains up to three verified signals; ideas and trends each contain up to two proof-qualified reports. Retain their whyNow, uncertainty and provenance; a community discussion is context, never independent proof. data.news, data.stocks, data.ideas and data.trends retain the full collection for deeper reads. Fall back to the full arrays on older responses. News is independent of empty or pending stocks/ideas/trends. Keep source coverage and publication commentary to two lines. Preserve source_references and evidence_status. Related reporting grants no corroboration credit; never recast news as directional market calls. Signals remain restricted to the requested IST publication day. When pending, retry after nextExpectedPublishAt.',
+        'Return the High Signal brief and edition metadata for today or yesterday in India Standard Time. Start with data.readerEdition: news contains the same grouped selection as the website; signals contains up to three verified signals; ideas and trends each contain up to two proof-qualified reports. Retain whyNow, uncertainty, source_references and evidence_status. Community discussion provides context only. Related reporting grants no corroboration credit. Keep news separate from directional market calls, and stocks, ideas and trends can be pending independently. Signals remain restricted to the requested IST publication day. Keep source coverage and publication commentary to two lines. When pending, retry after nextExpectedPublishAt. Use list_news and get_news for the collected archive.',
       inputSchema: z.object({
         day: z
           .enum(['today', 'yesterday'])
@@ -230,6 +231,51 @@ function createHighSignalMcpServer(dependencies: HighSignalMcpDependencies) {
         now,
         { snapshotId: snapshotId(istDate), reportingWindow: reportingWindow(istDate) }
       );
+    }
+  );
+
+  server.registerTool(
+    'list_news',
+    {
+      title: 'List Collected News',
+      description:
+        'Browse collected source records newest first, with publication-time, source, and literal topic or entity filters. Treat records as source observations. Timestamps are Unix seconds. Continue with nextCursor until it is null, including after an empty page. Use get_news for source text and provenance.',
+      inputSchema: newsListInput,
+      annotations: toolAnnotations,
+    },
+    async ({ since, until, source, query, cursor, limit }) => {
+      const now = dependencies.now?.() ?? new Date();
+      const params = new URLSearchParams({ limit: String(limit) });
+      for (const [key, value] of Object.entries({ since, until, source, query, cursor })) {
+        if (value !== undefined) params.set(key, value);
+      }
+      const read = await dependencies.readPublicJson(`/data/news?${params}`);
+      if (read.status !== 200) return errorResult('list_news', read, now);
+      return successResult('list_news', read.body, { news: read.cacheStatus }, now);
+    }
+  );
+
+  server.registerTool(
+    'get_news',
+    {
+      title: 'Get News Record',
+      description:
+        'Retrieve a retained source record by ID, including its collected excerpt, bounded source text, source references, linked entity, and original publication, ingestion, and document capture timestamps. Discussion links provide context.',
+      inputSchema: z.object({ id: newsIdInput }),
+      annotations: toolAnnotations,
+    },
+    async ({ id }) => {
+      const now = dependencies.now?.() ?? new Date();
+      const read = await dependencies.readPublicJson(`/data/records/${encodeURIComponent(id)}`);
+      if (read.status !== 200) return errorResult('get_news', read, now);
+      if (read.body['available'] === false) {
+        return errorResult(
+          'get_news',
+          { ...read, status: 503, body: { error: 'news_unavailable' } },
+          now
+        );
+      }
+      return successResult('get_news', read.body, { record: read.cacheStatus }, now);
     }
   );
 
