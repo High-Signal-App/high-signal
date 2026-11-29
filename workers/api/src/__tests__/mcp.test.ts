@@ -230,7 +230,9 @@ describe('High Signal MCP', () => {
         ],
       });
       d1.exec(`UPDATE source_documents SET raw_text = 'Corrected source text',
-        raw_hash = 'body-v2', fetched_at = 1735862420 WHERE id = 'doc'`);
+        raw_hash = 'body-v2', fetched_at = 1735862420,
+        parsed_fields = '{"discussionUrl":"https://twitter.com/publisher/status/123"}'
+        WHERE id = 'doc'`);
       const updated = data(await call('get_news', { id: record['id'] }));
       expect(updated).toMatchObject({
         id: record['id'],
@@ -240,6 +242,9 @@ describe('High Signal MCP', () => {
         documentFetchedAt: 1735862420,
         documentHash: 'body-v2',
         retainedText: 'Corrected source text',
+        sourceReferences: expect.arrayContaining([
+          { url: 'https://x.com/publisher/status/123', source: 'x', role: 'discussion' },
+        ]),
       });
       expect(await call('get_news', { id: 'unknown' })).toMatchObject({
         isError: true,
@@ -248,6 +253,10 @@ describe('High Signal MCP', () => {
       expect(await call('list_news', { cursor: 'invalid!' })).toMatchObject({
         isError: true,
         structuredContent: { error: { code: 'invalid_cursor', status: 400 } },
+      });
+      expect(await call('list_news', { source: 'markets' })).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'unsupported_news_source', status: 400 } },
       });
     } finally {
       d1.close();

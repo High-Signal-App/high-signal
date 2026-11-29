@@ -199,7 +199,7 @@ function createHighSignalMcpServer(dependencies: HighSignalMcpDependencies) {
     {
       title: 'Get Daily Brief',
       description:
-        'Return the High Signal brief and edition metadata for today or yesterday in India Standard Time. Start with data.readerEdition for the same selection as the website. Use list_news to browse the collected archive and get_news to inspect individual source records. Preserve source_references and evidence_status. When pending, retry after nextExpectedPublishAt.',
+        'Return the High Signal brief and edition metadata for today or yesterday in India Standard Time. Start with data.readerEdition: news contains the same grouped selection as the website; signals contains up to three verified signals; ideas and trends each contain up to two proof-qualified reports. Retain whyNow, uncertainty, source_references and evidence_status. Community discussion provides context only. Related reporting grants no corroboration credit. Keep news separate from directional market calls, and stocks, ideas and trends can be pending independently. Signals remain restricted to the requested IST publication day. Keep source coverage and publication commentary to two lines. When pending, retry after nextExpectedPublishAt. Use list_news and get_news for the collected archive.',
       inputSchema: z.object({
         day: z
           .enum(['today', 'yesterday'])
@@ -239,7 +239,7 @@ function createHighSignalMcpServer(dependencies: HighSignalMcpDependencies) {
     {
       title: 'List Collected News',
       description:
-        'Browse retained news records newest first, with publication-time, source, and literal topic or entity filters. Timestamps are Unix seconds. Continue with nextCursor until it is null, including after an empty page. Use get_news for source text and provenance.',
+        'Browse collected source records newest first, with publication-time, source, and literal topic or entity filters. Treat records as source observations. Timestamps are Unix seconds. Continue with nextCursor until it is null, including after an empty page. Use get_news for source text and provenance.',
       inputSchema: newsListInput,
       annotations: toolAnnotations,
     },

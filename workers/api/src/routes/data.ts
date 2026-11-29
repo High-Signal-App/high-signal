@@ -1041,6 +1041,14 @@ dataRoute.get('/news', async (c) => {
   }
   const cursor = rawCursor ? decodeKeysetCursor(rawCursor) : null;
   if (rawCursor && !cursor) return c.json({ error: 'invalid_cursor' }, 400);
+  if (
+    source &&
+    !NEWS_FAMILIES.some(
+      (id) => source === id || source.startsWith(`${id}:`) || source.startsWith(`${id}_`)
+    )
+  ) {
+    return c.json({ error: 'unsupported_news_source' }, 400);
+  }
 
   const matchingFamilies = source && NEWS_FAMILIES.includes(source) ? [source] : NEWS_FAMILIES;
   const exactSource = source && !NEWS_FAMILIES.includes(source) ? source : undefined;
@@ -1150,7 +1158,8 @@ function recordSourceReferences(
     references.push({ url: canonicalUrl, source, role: 'canonical' });
   }
   if (discussionUrl && discussionUrl !== sourceUrl && discussionUrl !== canonicalUrl) {
-    references.push({ url: discussionUrl, source: 'hackernews', role: 'discussion' });
+    const source = new URL(discussionUrl).hostname === 'x.com' ? 'x' : 'hackernews';
+    references.push({ url: discussionUrl, source, role: 'discussion' });
   }
   return references.filter(
     ({ url }) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol)

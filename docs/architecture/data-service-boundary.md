@@ -203,8 +203,9 @@ server are interfaces over the same High Signal product data. They do not own a
 second copy of signals or evidence.
 
 `POST https://api.highsignal.app/mcp` uses stateless Streamable HTTP over
-the public Hono routes. The hosted ChatGPT connector uses the same news
-and record routes at `https://mcp.highsignal.app/high-signal/mcp`.
+the public Hono routes. The hosted ChatGPT connector at
+`https://mcp.highsignal.app/high-signal/mcp` has a separate release that follows
+deployment and verification of the product API.
 
 - `get_daily_brief()` returns the current edition and publication metadata.
 - `list_news(since, until, source, query, cursor, limit)` uses `GET /data/news`.
