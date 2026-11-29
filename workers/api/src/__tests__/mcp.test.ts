@@ -1,5 +1,6 @@
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 import { describe, expect, it, vi } from 'vitest';
+import { applyMigrations, createSqliteD1 } from '../../test/sqlite-d1';
 import worker from '../index';
 import {
   createCachedPublicJsonReader,
@@ -109,6 +110,8 @@ describe('High Signal MCP', () => {
     expect(response.status).toBe(200);
     expect(tools.map((tool) => tool['name'])).toEqual([
       'get_daily_brief',
+      'list_news',
+      'get_news',
       'get_signal',
       'get_daily_dump',
       'get_source_coverage',
@@ -119,7 +122,7 @@ describe('High Signal MCP', () => {
     ]);
   });
 
-  it('exposes eight stable read-only tools', async () => {
+  it('exposes ten stable read-only tools', async () => {
     const readPublicJson = vi.fn();
     const { response, body } = await rpc({ readPublicJson }, 'tools/list');
 
@@ -127,6 +130,8 @@ describe('High Signal MCP', () => {
     const tools = result(body)['tools'] as Array<Record<string, unknown>>;
     expect(tools.map((tool) => tool['name'])).toEqual([
       'get_daily_brief',
+      'list_news',
+      'get_news',
       'get_signal',
       'get_daily_dump',
       'get_source_coverage',
@@ -140,6 +145,148 @@ describe('High Signal MCP', () => {
     ).toBe(true);
     expect(readPublicJson).not.toHaveBeenCalled();
     expect(response.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('walks the historical news archive and resolves an exact retained story through MCP', async () => {
+    const d1 = createSqliteD1();
+    try {
+      applyMigrations(d1);
+      d1.exec(`
+        INSERT INTO entities (id, type, name, created_at, updated_at)
+        VALUES ('ACME', 'private', 'Acme Robotics', 1735776000, 1735776000);
+        INSERT INTO source_documents (id, source, canonical_url, document_key, fetched_at,
+          raw_hash, raw_text, parsed_fields, created_at)
+        VALUES ('doc', 'news:alpha', 'https://alpha.test/launch', 'news:alpha:launch', 1735862410,
+          'body-v1', 'Full retained source text', '{"discussionUrl":"https://news.ycombinator.com/item?id=1"}',
+          1735862410);
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 112)
+        INSERT INTO events (id, source, source_url, published_at, title, content, primary_entity_id,
+          raw_hash, source_document_id, ingested_at)
+        SELECT printf('story-%03d', n), 'news:alpha', 'https://alpha.test/item/' || n,
+          1735776000, 'Company launch', 'Factory output up 10%', 'ACME', 'hash-' || n,
+          CASE WHEN n = 1 THEN 'doc' END, 1735862400 FROM seq;
+        INSERT INTO events (id, source, source_url, published_at, title, raw_hash, ingested_at)
+        VALUES ('other-source', 'news:beta', 'https://beta.test/story', 1735776000, 'Acme Robotics', 'other-source', 1735776000),
+          ('previous-day', 'news:alpha', 'https://alpha.test/before', 1735775999, 'Acme Robotics', 'previous-day', 1735776000),
+          ('day-after', 'news:alpha', 'https://alpha.test/after', 1735862400, 'Acme Robotics', 'day-after', 1735862400),
+          ('pricing', 'markets', 'https://alpha.test/price', 1735776000, 'Acme Robotics', 'pricing', 1735776000);
+      `);
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const response = await worker.fetch(
+          mcpRequest('tools/call', { name, arguments: args }),
+          { DB: d1.binding, ENVIRONMENT: 'test' },
+          executionContext
+        );
+        return result(await parseMcpBody(response));
+      };
+      const data = (reply: Record<string, unknown>) => {
+        expect(reply['isError']).toBeUndefined();
+        return (reply['structuredContent'] as { data: Record<string, unknown> }).data;
+      };
+      const filters = {
+        since: '2025-01-02',
+        until: '2025-01-03T05:30:00+05:30',
+        source: 'news:alpha',
+        query: 'acme robotics',
+        limit: 50,
+      };
+      let cursor: string | null = null;
+      const ids: string[] = [];
+      for (const expectedSize of [50, 50, 12]) {
+        const page = data(await call('list_news', { ...filters, ...(cursor ? { cursor } : {}) }));
+        const items = page['items'] as Array<{ id: string; retainedText?: string }>;
+        expect(items).toHaveLength(expectedSize);
+        expect(items.every(({ retainedText }) => retainedText === undefined)).toBe(true);
+        ids.push(...items.map(({ id }) => id));
+        cursor = page['nextCursor'] as string | null;
+        expect(page['hasMore']).toBe(expectedSize === 50);
+      }
+      expect(cursor).toBeNull();
+      expect(ids).toEqual(
+        Array.from({ length: 112 }, (_, n) => `story-${String(112 - n).padStart(3, '0')}`)
+      );
+
+      const exact = data(await call('list_news', { ...filters, query: '10%', limit: 1 }));
+      expect(exact['items']).toMatchObject([{ id: 'story-112' }]);
+      const percent = data(await call('list_news', { ...filters, query: '99%' }));
+      expect(percent).toMatchObject({ items: [], hasMore: false, nextCursor: null });
+      const family = data(await call('list_news', { ...filters, source: 'news', limit: 1 }));
+      expect(family['items']).toMatchObject([{ id: 'story-112' }]);
+      const record = data(await call('get_news', { id: ids.at(-1) }));
+      expect(record).toMatchObject({
+        id: 'story-001',
+        storyKey: 'https://alpha.test/launch',
+        retainedText: 'Full retained source text',
+        content: 'Factory output up 10%',
+        entityName: 'Acme Robotics',
+        publishedAt: 1735776000,
+        ingestedAt: 1735862400,
+        documentFetchedAt: 1735862410,
+        documentHash: 'body-v1',
+        sourceReferences: [
+          { url: 'https://alpha.test/item/1', role: 'source' },
+          { url: 'https://alpha.test/launch', role: 'canonical' },
+          { url: 'https://news.ycombinator.com/item?id=1', role: 'discussion' },
+        ],
+      });
+      d1.exec(`UPDATE source_documents SET raw_text = 'Corrected source text',
+        raw_hash = 'body-v2', fetched_at = 1735862420 WHERE id = 'doc'`);
+      const updated = data(await call('get_news', { id: record['id'] }));
+      expect(updated).toMatchObject({
+        id: record['id'],
+        storyKey: record['storyKey'],
+        publishedAt: record['publishedAt'],
+        ingestedAt: record['ingestedAt'],
+        documentFetchedAt: 1735862420,
+        documentHash: 'body-v2',
+        retainedText: 'Corrected source text',
+      });
+      expect(await call('get_news', { id: 'unknown' })).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'not_found', status: 404 } },
+      });
+      expect(await call('list_news', { cursor: 'invalid!' })).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'invalid_cursor', status: 400 } },
+      });
+    } finally {
+      d1.close();
+    }
+  });
+
+  it('continues after an empty archive page without skipping its scan boundary', async () => {
+    const d1 = createSqliteD1();
+    try {
+      applyMigrations(d1);
+      d1.exec(`
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 2000)
+        INSERT INTO events (id, source, source_url, published_at, title, raw_hash, ingested_at)
+        SELECT 'market-' || n, 'markets', 'https://market.test/' || n, 2000, 'noise', 'market-' || n, 2000 FROM seq;
+        INSERT INTO events (id, source, source_url, published_at, title, raw_hash, ingested_at)
+        VALUES ('boundary', 'guardian', 'https://guardian.test/boundary', 1999, 'Useful result', 'boundary', 1999),
+          ('last', 'news:alpha', 'https://alpha.test/end', 1998, 'Useful result', 'last', 1998);
+      `);
+      const call = async (cursor?: string) => {
+        const response = await worker.fetch(
+          mcpRequest('tools/call', {
+            name: 'list_news',
+            arguments: { query: 'Useful result', ...(cursor ? { cursor } : {}) },
+          }),
+          { DB: d1.binding, ENVIRONMENT: 'test' },
+          executionContext
+        );
+        return structuredContent(await parseMcpBody(response))['data'] as Record<string, unknown>;
+      };
+      const first = await call();
+      expect(first).toMatchObject({ items: [], hasMore: true, nextCursor: expect.any(String) });
+      expect(await call(String(first['nextCursor']))).toMatchObject({
+        items: [{ id: 'boundary' }, { id: 'last' }],
+        hasMore: false,
+        nextCursor: null,
+      });
+    } finally {
+      d1.close();
+    }
   });
 
   it('uses IST for today and yesterday without changing the tool contract', async () => {
@@ -626,7 +773,11 @@ describe('High Signal MCP', () => {
     expect(response.status).toBe(200);
     expect(result(body)).toMatchObject({
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      serverInfo: { name: 'high-signal', version: '2.0.0', title: 'High Signal' },
+      serverInfo: {
+        name: 'high-signal',
+        version: HIGH_SIGNAL_MCP_SERVER_CARD.version,
+        title: 'High Signal',
+      },
       capabilities: { tools: {} },
     });
   });

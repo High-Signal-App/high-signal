@@ -202,17 +202,32 @@ The public REST API, OpenAPI document, JSON feeds, Markdown alternates, and MCP
 server are interfaces over the same High Signal product data. They do not own a
 second copy of signals or evidence.
 
-`POST https://api.highsignal.app/mcp` uses stateless Streamable HTTP and exposes
-eight read tools: `get_daily_brief`, `get_signal`, `get_daily_dump`,
-`get_source_coverage`, `search_signals`, `browse_source`, `get_track_record`,
-and `get_entity`. Those tools call the existing public Hono routes in-process
-through the same Cloudflare Cache API wrapper. Publication gates,
-Today/Yesterday access, and Turnstile-protected history therefore remain
-identical across web, REST, and MCP. Tool schemas stay backward-compatible;
-data can improve behind them without requiring agents to install a new
-connector definition. Every tool response includes a `snapshotId` and
-`reportingWindow` so agents can reconcile brief, exports, proofs, and MCP
-responses against the same snapshot.
+`POST https://api.highsignal.app/mcp` uses stateless Streamable HTTP over
+the public Hono routes. The hosted ChatGPT connector uses the same news
+and record routes at `https://mcp.highsignal.app/high-signal/mcp`.
+
+- `get_daily_brief()` returns the current edition and publication metadata.
+- `list_news(since, until, source, query, cursor, limit)` uses `GET /data/news`.
+  The archive includes retained publisher and newsletter records, company
+  announcements, and GDELT article references. Use a source family or an exact
+  collector ID. Query matches literal text in the title, collected excerpt,
+  or linked entity ID or name. The publication window starts at inclusive
+  `since` and ends before `until`. Supply UTC calendar dates or timestamps
+  with an explicit offset. Each page contains up to 50 records ordered by
+  publication time and ID, newest first. Keep filters fixed and follow
+  `nextCursor` until it is null. A sparse match can yield an empty page with
+  a continuation cursor.
+- `get_news(id)` reuses `GET /data/records/:id` and accepts a record ID from
+  the archive or a Brief citation. It returns the collected excerpt, up to
+  12,000 characters of retained document text when present, and attributed
+  source links. A discussion link provides context.
+
+The record ID is the exact lookup key. The canonical URL in `storyKey` can
+tie multiple observations of the same source article together. Publication,
+ingestion and document capture timestamps are UTC Unix seconds. A changed
+document hash marks a different retained receipt. A later capture time alone
+can result from a repeat fetch. Signal proofs and protected history keep their
+existing access rules.
 
 ## Migration Path
 

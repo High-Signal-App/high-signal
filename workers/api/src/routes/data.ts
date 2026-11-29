@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { and, desc, eq, gte, inArray, like, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { istDay, istDayRange } from '@high-signal/shared';
+import { briefDiscussionUrl, canonicalSourceUrl, istDay, istDayRange } from '@high-signal/shared';
 import { db, type DB, schema } from '../db';
 import { encodeKeysetCursor, decodeKeysetCursor, type KeysetCursor } from '../lib/cursor';
 import {
@@ -10,6 +10,7 @@ import {
   type SourceEventPageRow,
 } from '../lib/source-event-page';
 import { eventsRollupIsReady } from '../lib/events-rollup';
+import { newsListInput } from '../lib/news-input';
 import { enrichPublishedSignals, partitionPublishable } from '../lib/signal-quality';
 import sourceCatalog from '../lib/source-catalog.json';
 import { buildDiggAttention, tryGetPrecomputedSnapshot } from './brief/query';
@@ -1007,16 +1008,171 @@ dataRoute.get('/sources/:id', async (c) => {
   });
 });
 
-/**
- * Retained text can run to a full article body; the public record carries
- * enough to inspect what the pipeline kept, not the whole document.
- */
+const NEWS_FAMILIES = ['news', 'guardian', 'china-news', 'scmp', 'substack', 'ir', 'hkex', 'gdelt'];
+const NEWS_SCAN_SIZE = 2_000;
+
+interface NewsPageRow {
+  id: string | null;
+  source: string;
+  url: string;
+  title: string | null;
+  entity: string | null;
+  publishedAt: number;
+  ingestedAt: number;
+  canonicalUrl: string | null;
+  documentFetchedAt: number | null;
+  documentHash: string | null;
+  scanId: string | null;
+  scanPublishedAt: number;
+}
+
+dataRoute.get('/news', async (c) => {
+  const params = c.req.query();
+  const parsed = newsListInput.safeParse({
+    ...params,
+    limit: params['limit'] === undefined ? undefined : Number(params['limit']),
+  });
+  if (!parsed.success) return c.json({ error: 'invalid_news_filters' }, 400);
+  const { since, until, source, query, cursor: rawCursor, limit } = parsed.data;
+  const startMs = since === undefined ? null : Date.parse(since);
+  const endMs = until === undefined ? null : Date.parse(until);
+  if (startMs !== null && endMs !== null && startMs >= endMs) {
+    return c.json({ error: 'invalid_date_range' }, 400);
+  }
+  const cursor = rawCursor ? decodeKeysetCursor(rawCursor) : null;
+  if (rawCursor && !cursor) return c.json({ error: 'invalid_cursor' }, 400);
+
+  const matchingFamilies = source && NEWS_FAMILIES.includes(source) ? [source] : NEWS_FAMILIES;
+  const exactSource = source && !NEWS_FAMILIES.includes(source) ? source : undefined;
+  const scope = or(...matchingFamilies.map((id) => sourceMatch(id, schema.events.source)));
+  // Keep the ordered index walk bounded even when a term has no matches across
+  // the archive. A sparse page can resume after the last inspected record.
+  const dateAndSource = and(
+    startMs === null ? undefined : sql`published_at >= ${Math.ceil(startMs / 1000)}`,
+    endMs === null ? undefined : sql`published_at < ${Math.ceil(endMs / 1000)}`,
+    cursor ? sql`(published_at, id) < (${cursor.publishedAt}, ${cursor.id})` : undefined,
+    exactSource ? sql`source = ${exactSource}` : undefined
+  );
+  const search = query
+    ? sql`AND (
+        instr(lower(events.title), lower(${query})) > 0
+        OR instr(lower(events.content), lower(${query})) > 0
+        OR instr(lower(events.primary_entity_id), lower(${query})) > 0
+        OR EXISTS (
+          SELECT 1 FROM entities
+          WHERE entities.id = events.primary_entity_id
+            AND instr(lower(entities.name), lower(${query})) > 0
+        )
+      )`
+    : sql.empty();
+
+  let rows: NewsPageRow[];
+  try {
+    rows = await db(c.env.DB).all<NewsPageRow>(sql`
+      WITH scanned AS MATERIALIZED (
+        SELECT id, published_at FROM events
+        ${dateAndSource ? sql`WHERE ${dateAndSource}` : sql.empty()}
+        ORDER BY published_at DESC, id DESC LIMIT ${NEWS_SCAN_SIZE + 1}
+      ),
+      tail AS (
+        SELECT id, published_at FROM scanned
+        ORDER BY published_at DESC, id DESC LIMIT 2 OFFSET ${NEWS_SCAN_SIZE - 1}
+      ),
+      page AS MATERIALIZED (
+        SELECT events.id, events.source, events.source_url AS url, events.title,
+          events.primary_entity_id AS entity, events.published_at AS publishedAt,
+          events.ingested_at AS ingestedAt, events.source_document_id
+        FROM scanned CROSS JOIN events ON events.id = scanned.id
+        WHERE ${scope}
+          AND scanned.id IS NOT (
+            SELECT id FROM tail ORDER BY published_at DESC, id DESC LIMIT 1 OFFSET 1
+          )
+          ${search}
+        ORDER BY scanned.published_at DESC, scanned.id DESC LIMIT ${limit + 1}
+      )
+      SELECT page.id, page.source, page.url, page.title, page.entity, page.publishedAt, page.ingestedAt,
+        source_documents.canonical_url AS canonicalUrl,
+        source_documents.fetched_at AS documentFetchedAt, source_documents.raw_hash AS documentHash,
+        checkpoint.id AS scanId, checkpoint.published_at AS scanPublishedAt
+      FROM (SELECT 1)
+      LEFT JOIN (
+        SELECT id, published_at FROM tail WHERE (SELECT count(*) FROM tail) = 2
+        ORDER BY published_at DESC, id DESC LIMIT 1
+      ) AS checkpoint ON true
+      LEFT JOIN page ON true
+      LEFT JOIN source_documents ON source_documents.id = page.source_document_id
+      ORDER BY page.publishedAt DESC, page.id DESC
+    `);
+  } catch (error) {
+    console.error('[data/news] archive unavailable', error);
+    return c.json({ error: 'news_unavailable' }, 503, { 'Cache-Control': 'private, no-store' });
+  }
+
+  const checkpoint = rows[0];
+  const items = rows
+    .filter((row) => row.id !== null)
+    .slice(0, limit)
+    .map(({ scanId: _scanId, scanPublishedAt: _scanPublishedAt, ...item }) => ({
+      ...item,
+      storyKey: canonicalSourceUrl(item.canonicalUrl ?? item.url),
+    }));
+  const last = items.at(-1);
+  const next =
+    rows.length > limit && last?.id
+      ? { id: last.id, publishedAt: last.publishedAt }
+      : checkpoint?.scanId
+        ? { id: checkpoint.scanId, publishedAt: checkpoint.scanPublishedAt }
+        : null;
+  return c.json(
+    { items, hasMore: next !== null, nextCursor: next ? encodeKeysetCursor(next) : null },
+    200,
+    { 'Cache-Control': 'private, no-store' }
+  );
+});
+
+/** Cap the retained text included in a public record response. */
 const RETAINED_TEXT_MAX = 12_000;
 
 function epochSeconds(value: Date | number | null): number | null {
   if (value == null) return null;
   if (value instanceof Date) return Math.floor(value.getTime() / 1000);
   return Number(value);
+}
+
+function recordSourceReferences(
+  source: string,
+  sourceUrl: string,
+  canonicalUrl: string | null,
+  discussionUrl: string | null
+) {
+  const references = [{ url: sourceUrl, source, role: 'source' }];
+  if (canonicalUrl && canonicalUrl !== sourceUrl) {
+    references.push({ url: canonicalUrl, source, role: 'canonical' });
+  }
+  if (discussionUrl && discussionUrl !== sourceUrl && discussionUrl !== canonicalUrl) {
+    references.push({ url: discussionUrl, source: 'hackernews', role: 'discussion' });
+  }
+  return references.filter(
+    ({ url }) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol)
+  );
+}
+
+function mismatchedWeatherReceipt(row: {
+  source: string;
+  url: string;
+  content: string | null;
+  retainedText: string | null;
+}): boolean {
+  // Older weather records shared a document even when they described separate alerts.
+  return (
+    row.source === 'us-gov-api:noaa-weather' &&
+    /^https?:\/\/(?:www\.)?weather\.gov\/?$/i.test(row.url) &&
+    row.content !== null &&
+    row.retainedText !== null &&
+    row.content.trim().length > 0 &&
+    row.retainedText.trim().length > 0 &&
+    row.content.replace(/\s+/g, ' ').trim() !== row.retainedText.replace(/\s+/g, ' ').trim()
+  );
 }
 
 /**
@@ -1042,6 +1198,8 @@ dataRoute.get('/records/:id', async (c) => {
         ingestedAt: Date;
         retainedText: string | null;
         documentFetchedAt: Date | null;
+        documentHash: string | null;
+        discussionUrl: unknown;
         canonicalUrl: string | null;
       }
     | undefined;
@@ -1059,6 +1217,9 @@ dataRoute.get('/records/:id', async (c) => {
         ingestedAt: schema.events.ingestedAt,
         retainedText: schema.sourceDocuments.rawText,
         documentFetchedAt: schema.sourceDocuments.fetchedAt,
+        documentHash: schema.sourceDocuments.rawHash,
+        discussionUrl: sql<unknown>`case when json_valid(${schema.sourceDocuments.parsedFields})
+          then json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl') end`,
         canonicalUrl: schema.sourceDocuments.canonicalUrl,
       })
       .from(schema.events)
@@ -1074,25 +1235,19 @@ dataRoute.get('/records/:id', async (c) => {
   }
   if (!row) return c.json({ error: 'not_found', id }, 404);
 
-  // Legacy weather.gov rows shared one document despite describing distinct
-  // alerts. Preserve the original observation, but do not attribute another
-  // alert's retained body to it when its exact public identifier was lost.
-  const sharedWeatherMismatch =
-    row.source === 'us-gov-api:noaa-weather' &&
-    /^https?:\/\/(?:www\.)?weather\.gov\/?$/i.test(row.url) &&
-    row.content !== null &&
-    row.retainedText !== null &&
-    row.content.trim().length > 0 &&
-    row.retainedText.trim().length > 0 &&
-    row.content.replace(/\s+/g, ' ').trim() !== row.retainedText.replace(/\s+/g, ' ').trim();
+  const sharedWeatherMismatch = mismatchedWeatherReceipt(row);
   const retainedText = sharedWeatherMismatch ? null : row.retainedText;
+  const canonicalUrl = sharedWeatherMismatch ? null : row.canonicalUrl;
+  const discussionUrl = sharedWeatherMismatch ? null : briefDiscussionUrl(row.discussionUrl);
   return c.json(
     {
       id: row.id,
       source: row.source,
       family: family(row.source),
       url: row.url,
-      canonicalUrl: sharedWeatherMismatch ? null : row.canonicalUrl,
+      canonicalUrl,
+      storyKey: canonicalSourceUrl(canonicalUrl ?? row.url),
+      sourceReferences: recordSourceReferences(row.source, row.url, canonicalUrl, discussionUrl),
       title: row.title,
       content: row.content,
       retainedText: retainedText ? retainedText.slice(0, RETAINED_TEXT_MAX) : null,
@@ -1105,6 +1260,7 @@ dataRoute.get('/records/:id', async (c) => {
       publishedAt: epochSeconds(row.publishedAt),
       ingestedAt: epochSeconds(row.ingestedAt),
       documentFetchedAt: sharedWeatherMismatch ? null : epochSeconds(row.documentFetchedAt),
+      documentHash: sharedWeatherMismatch ? null : row.documentHash,
       available: true,
     },
     200,
