@@ -1,6 +1,15 @@
 # high-signal — PROJECT STATUS
 
-Last updated: 2026-11-29
+Last updated: 2026-12-01
+
+## December 1 static Daily Brief
+
+After the daily validator passes, `publish-reader.yml` exports the current and
+previous public editions to Cloudflare static assets. It publishes at most one
+edition per India calendar day and retains the previous edition if capture or
+deployment fails. The asset deployment serves the Brief without runtime code,
+backend reads, or reader telemetry. Daily source collection remains a separate
+scheduled pipeline.
 
 ## November 29 news data access
 

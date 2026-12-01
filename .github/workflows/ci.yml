@@ -60,7 +60,8 @@ jobs:
         run: node apps/web/scripts/verify-reader-runtime.mjs apps/reader/dist
       - name: Build and check the static daily edition
         run: |
-          node --test apps/reader/scripts/check-daily-publication.test.mjs
+          node --test apps/reader/scripts/*.test.mjs
+          pnpm exec tsx --test apps/reader/src/daily-brief-path.test.ts
           READER_BUILD_MODE=daily-static pnpm --filter @high-signal/reader exec astro build --outDir .generated/daily-build
           node apps/reader/scripts/stage-daily-brief.mjs apps/reader/.generated/daily-build apps/reader/.generated/daily-public apps/reader/.generated/brief-input.json
           pnpm --filter @high-signal/web exec wrangler deploy --dry-run --config ../reader/wrangler.daily.toml

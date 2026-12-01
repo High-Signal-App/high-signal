@@ -3,7 +3,7 @@ name: Publish reader
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: [cron-publish]
+    workflows: [cron-validate-brief]
     branches: [main]
     types: [completed]
 

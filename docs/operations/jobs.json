@@ -16,44 +16,41 @@
       "kind": "publication",
       "owner": "sarthak",
       "trigger": {
-        "type": "github-schedule",
-        "cron": "2-59/5 * * * *",
-        "tz": "UTC"
+        "type": "workflow_run",
+        "workflow": "cron-validate-brief",
+        "conclusion": "success"
       },
       "workflowFile": ".github/workflows/publish-reader.yml",
       "runtime": "github-actions-ubuntu",
-      "command": "pnpm --filter @high-signal/reader capture && READER_BUILD_MODE=brief pnpm --filter @high-signal/reader build && node apps/reader/scripts/publish-artifacts.mjs",
+      "command": "Capture the qualified edition, build and stage the static reader, then deploy the asset-only Worker",
       "workingDirectory": ".",
       "bounds": {
-        "timeoutMinutes": 10,
+        "timeoutMinutes": 15,
         "concurrency": 1,
-        "retryMax": 0,
-        "maxBytesPerSlot": 8388608
+        "retryMax": 0
       },
       "idempotency": {
-        "mechanism": "two bounded R2 slots; checksummed bodies; current pointer promoted last",
-        "watermark": "source SHA + capturedAt",
-        "deduplicationEvidence": "apps/reader/scripts/publish-artifacts.mjs"
+        "mechanism": "skip an already published IST day; promote one Cloudflare asset version after all files pass validation",
+        "watermark": "editionDate",
+        "deduplicationEvidence": "apps/reader/scripts/check-daily-publication.mjs"
       },
       "freshness": {
-        "windowHours": 0.08333333333333333,
-        "evidenceSource": "reader/v1/current.json capturedAt"
+        "windowHours": 24,
+        "evidenceSource": "https://highsignal.app/daily/published.json editionDate"
       },
       "outputExpectation": {
         "variants": 20,
-        "zeroOutputIsFailure": false
+        "zeroOutputIsFailure": true
       },
       "failureDestination": {
-        "durableState": "previous R2 pointer preserved; stale publications delegate to existing renderer",
+        "durableState": "previous static edition is retained or restored from its deployment version",
         "notification": "GitHub Actions failure"
       },
       "evidence": {
-        "artifact": "reader/v1/current.json",
-        "buildEndpoint": "/api/reader-build"
+        "artifact": "Wrangler asset deployment and /daily/published.json"
       },
       "acceptedExceptions": [
-        "Inactive until the Astro reader pilot is deployed; existing renderer serves misses and expired publications.",
-        "Duplicate events within two minutes reuse the current publication without writing objects."
+        "Repeat runs within the published IST day exit before capture or asset upload."
       ]
     },
     {
