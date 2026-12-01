@@ -6,11 +6,16 @@ import type { ReaderBriefInput } from '../src/input';
 
 // The existing shared/Web packages are CommonJS; use their native build-time boundary.
 const require = createRequire(import.meta.url);
-const { REGIONS, istDay } = require('@high-signal/shared') as typeof import('@high-signal/shared');
-const { canShareCurrentBrief, resolveCurrentBrief } =
+const { REGIONS, buildReaderEdition, istDay } =
+  require('@high-signal/shared') as typeof import('@high-signal/shared');
+const { isCurrentDailyStaticEdition, resolveCurrentBrief } =
   require('../../web/src/lib/current-brief') as typeof import('../../web/src/lib/current-brief');
 
-export async function captureBrief(apiBase: string, now = new Date()): Promise<ReaderBriefInput> {
+export async function captureBrief(
+  apiBase: string,
+  now = new Date(),
+  mode: 'live' | 'daily-static' = 'live'
+): Promise<ReaderBriefInput> {
   async function read<T>(path: string): Promise<T> {
     const response = await fetch(new URL(path, apiBase), {
       headers: {
@@ -37,11 +42,27 @@ export async function captureBrief(apiBase: string, now = new Date()): Promise<R
   // Keep public reads bounded; preserve the same qualification and fallback rules.
   for (const region of REGIONS) {
     for (const day of ['today', 'yesterday'] as const) {
-      const brief = await resolveCurrentBrief(reader, region, day, now);
+      const brief = await resolveCurrentBrief(reader, region, day, now, mode);
       if (brief.editionDate !== istDay(now) && brief.editionDate !== istDay(now, -1)) {
         throw new Error('Protected history cannot enter a reader publication');
       }
-      entries.push({ day, brief });
+      if (mode === 'daily-static') {
+        if (brief.editionDate !== istDay(now, day === 'yesterday' ? -1 : 0)) {
+          throw new Error('Static Brief view must match its intended edition date');
+        }
+        if (region === 'global' && day === 'today' && !isCurrentDailyStaticEdition(brief, now)) {
+          throw new Error(
+            'Today’s edition is not qualified; keep serving the last published build'
+          );
+        }
+      }
+      entries.push({
+        day,
+        brief:
+          mode === 'daily-static' && brief.publishStatus === 'published'
+            ? { ...brief, readerEdition: buildReaderEdition(brief) }
+            : brief,
+      });
     }
   }
   return { capturedAt: now.toISOString(), editionDay: istDay(now), entries };
@@ -50,19 +71,12 @@ export async function captureBrief(apiBase: string, now = new Date()): Promise<R
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const directory = fileURLToPath(new URL('../.generated/', import.meta.url));
   await mkdir(directory, { recursive: true });
-  const input = await captureBrief(process.env['READER_API_URL'] ?? 'https://api.highsignal.app');
-  const currentGlobal = input.entries.find(
-    ({ day, brief }) => day === 'today' && brief.region === 'global'
+  const mode = process.env.READER_BUILD_MODE === 'daily-static' ? 'daily-static' : 'live';
+  const input = await captureBrief(
+    process.env['READER_API_URL'] ?? 'https://api.highsignal.app',
+    new Date(),
+    mode
   );
-  if (
-    process.env.READER_BUILD_MODE === 'daily-static' &&
-    (!currentGlobal ||
-      !canShareCurrentBrief(currentGlobal.brief, 'global', 'today', new Date(input.capturedAt)))
-  ) {
-    throw new Error(
-      'Today’s edition is not qualified; keep serving the last published daily build'
-    );
-  }
   if (
     input.entries.some(
       ({ day, brief }) =>

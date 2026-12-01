@@ -14,8 +14,23 @@ interface BriefReader {
   briefDates(): Promise<{ dates: Array<{ date: string }> }>;
 }
 
+function ideasResearchUnavailable(receipt: ReturnType<typeof buildBriefEditionReceipt>): boolean {
+  const ideas = receipt.states.ideas;
+  return (
+    ideas.source === 'live' &&
+    ideas.status === 'unavailable' &&
+    ideas.reason === 'community_research_unavailable' &&
+    receipt.counts.ideas === 0
+  );
+}
+
 /** Trust the edition response and its evidence, never the date index alone. */
-function qualifiedEdition(brief: BriefSnapshot, date: string, region: Region): boolean {
+function qualifiedEdition(
+  brief: BriefSnapshot,
+  date: string,
+  region: Region,
+  mode: 'live' | 'daily-static' = 'live'
+): boolean {
   if (
     brief.publishStatus !== 'published' ||
     brief.editionDate !== date ||
@@ -27,15 +42,27 @@ function qualifiedEdition(brief: BriefSnapshot, date: string, region: Region): b
   if (brief.stocks.some((item) => istDayFromTimestamp(item.publishedAt) !== date)) return false;
   const receipt = buildBriefEditionReceipt(brief);
   const news = brief.news ?? [];
+  const showIdeasUnavailable = mode === 'daily-static' && ideasResearchUnavailable(receipt);
   const issues = receipt.issues.filter(
-    (issue) => !(news.length > 0 && issue.reason === 'edition_has_no_items')
+    (issue) =>
+      !(news.length > 0 && issue.reason === 'edition_has_no_items') &&
+      !(
+        showIdeasUnavailable &&
+        issue.section === 'ideas' &&
+        issue.item === null &&
+        issue.reason === 'community_research_unavailable'
+      )
   );
   return (
     issues.length === 0 &&
-    (receipt.publishable || news.length > 0) &&
+    (receipt.publishable || news.length > 0 || showIdeasUnavailable) &&
     sanitizeBriefNewsItems(news).length === news.length &&
     news.every((item) => Number.isFinite(Date.parse(item.event_at)))
   );
+}
+
+export function isCurrentDailyStaticEdition(brief: BriefSnapshot, now: Date): boolean {
+  return qualifiedEdition(brief, istDay(now), 'global', 'daily-static');
 }
 
 export function canShareCurrentBrief(
@@ -70,18 +97,21 @@ export async function resolveCurrentBrief(
   reader: BriefReader,
   region: Region,
   day: 'today' | 'yesterday',
-  now = new Date()
+  now = new Date(),
+  mode: 'live' | 'daily-static' = 'live'
 ): Promise<BriefSnapshot> {
   const requestedDate = istDay(now, day === 'yesterday' ? -1 : 0);
   let unavailable = false;
   let pending: BriefSnapshot | undefined;
   try {
-    // Today uses the shared current-edition refresh, matching the compiled
-    // publisher. Explicit dates are for yesterday and immutable history reads.
+    // Live readers share the current refresh. Publication captures exact edition dates.
     const requested = retainQualifiedNews(
-      await reader.brief({ region, ...(day === 'yesterday' ? { date: requestedDate } : {}) })
+      await reader.brief({
+        region,
+        ...(day === 'yesterday' || mode === 'daily-static' ? { date: requestedDate } : {}),
+      })
     );
-    if (qualifiedEdition(requested, requestedDate, region)) return requested;
+    if (qualifiedEdition(requested, requestedDate, region, mode)) return requested;
     unavailable = Object.values(requested.categoryStates ?? {}).some(
       (state) => state.status === 'unavailable'
     );
@@ -91,6 +121,8 @@ export async function resolveCurrentBrief(
     if (isChallenge(error)) return emptyBrief();
   }
 
+  // A missing static view shows its own date and an empty status.
+  if (mode === 'daily-static') return emptyBrief();
   try {
     const { dates } = await reader.briefDates();
     const candidates = [...new Set(dates.map((item) => item.date))]

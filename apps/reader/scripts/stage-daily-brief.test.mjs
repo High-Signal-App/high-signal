@@ -16,9 +16,9 @@ for (const fixture of [
     error: /outside the public publication window/,
   },
   {
-    name: 'an incorrect current global date',
+    name: 'a previous edition in a current view',
     editionDate: '2026-10-23',
-    error: /Latest Brief and publication marker dates disagree/,
+    error: /outside the public publication window/,
   },
   {
     name: 'an embedded telemetry script',
