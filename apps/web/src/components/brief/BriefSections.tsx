@@ -634,7 +634,7 @@ export function BriefEnding({
         Come back for the next edition, or go deeper into the source collection.
       </p>
       <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 font-mono text-[10px] tracking-[0.12em] text-[var(--color-muted)]">
-        {(brief.news?.length ?? 0) > 0 ? (
+        {pageHref === briefNewsPageHref || (brief.news?.length ?? 0) > 0 ? (
           <a
             className="inline-flex min-h-11 items-center hover:text-[var(--color-accent)]"
             href={pageHref({ page: 1, day, region: brief.region, all: true })}
