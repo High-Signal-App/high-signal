@@ -4,6 +4,7 @@ import { BriefContent } from '../../../../components/BriefContent';
 import { briefInput } from '../../../../input';
 
 export function getStaticPaths() {
+  if (process.env['READER_BUILD_MODE'] === 'daily-static') return [];
   return (briefInput?.entries ?? []).map((entry) => ({
     params: { day: entry.day, region: entry.brief.region },
     props: { entry, capturedAt: briefInput!.capturedAt },

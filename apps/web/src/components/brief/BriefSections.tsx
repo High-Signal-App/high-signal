@@ -416,10 +416,12 @@ function NewsPages({
   selection,
   day,
   region,
+  pageHref = briefNewsPageHref,
 }: {
   selection: ReturnType<typeof paginateBriefNews>;
   day: 'today' | 'yesterday';
   region: BriefSnapshot['region'];
+  pageHref?: typeof briefNewsPageHref;
 }) {
   if (selection.pageCount <= 1) return null;
   const linkClass =
@@ -435,7 +437,7 @@ function NewsPages({
       <div className="flex items-center gap-6">
         {selection.page > 1 ? (
           <a
-            href={briefNewsPageHref({ page: selection.page - 1, region, day, all: true })}
+            href={pageHref({ page: selection.page - 1, region, day, all: true })}
             rel="prev"
             className={linkClass}
           >
@@ -444,7 +446,7 @@ function NewsPages({
         ) : null}
         {selection.page < selection.pageCount ? (
           <a
-            href={briefNewsPageHref({ page: selection.page + 1, region, day, all: true })}
+            href={pageHref({ page: selection.page + 1, region, day, all: true })}
             rel="next"
             className={linkClass}
           >
@@ -459,9 +461,11 @@ function NewsPages({
 export function NewsFeed({
   brief,
   pagination,
+  pageHref = briefNewsPageHref,
 }: {
   brief: BriefSnapshot;
   pagination?: { page?: string | string[]; day: 'today' | 'yesterday' };
+  pageHref?: typeof briefNewsPageHref;
 }) {
   const news = brief.news ?? [];
   if (news.length === 0) return null;
@@ -470,7 +474,7 @@ export function NewsFeed({
     pagination && !fullStream ? (brief.readerEdition ?? buildReaderEdition(brief)) : null;
   const selected = fullStream ? paginateBriefNews({ news, requestedPage: pagination.page }) : null;
   const day = pagination?.day ?? 'today';
-  const fullHref = briefNewsPageHref({ page: 1, day, region: brief.region, all: true });
+  const fullHref = pageHref({ page: 1, day, region: brief.region, all: true });
   return (
     <section id="news" className="scroll-mt-20 border-b border-[var(--color-line)] py-8">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -481,7 +485,7 @@ export function NewsFeed({
         </h2>
         {pagination ? (
           <a
-            href={fullStream ? briefNewsPageHref({ page: 1, day, region: brief.region }) : fullHref}
+            href={fullStream ? pageHref({ page: 1, day, region: brief.region }) : fullHref}
             className="inline-flex min-h-11 items-center font-mono text-[10px] tracking-[0.12em] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
           >
             {fullStream ? '← back to the brief' : `all ${news.length} stories →`}
@@ -507,7 +511,12 @@ export function NewsFeed({
         </p>
       ) : null}
       {pagination && selected ? (
-        <NewsPages selection={selected} day={pagination.day} region={brief.region} />
+        <NewsPages
+          selection={selected}
+          day={pagination.day}
+          region={brief.region}
+          pageHref={pageHref}
+        />
       ) : null}
     </section>
   );
@@ -609,7 +618,15 @@ export function SignalFeed({
   );
 }
 
-export function BriefEnding({ brief, day }: { brief: BriefSnapshot; day: 'today' | 'yesterday' }) {
+export function BriefEnding({
+  brief,
+  day,
+  pageHref = briefNewsPageHref,
+}: {
+  brief: BriefSnapshot;
+  day: 'today' | 'yesterday';
+  pageHref?: typeof briefNewsPageHref;
+}) {
   return (
     <div className="border-t border-[var(--color-line)] py-8">
       <p className="text-lg font-medium tracking-[-0.02em]">End of the brief.</p>
@@ -617,12 +634,14 @@ export function BriefEnding({ brief, day }: { brief: BriefSnapshot; day: 'today'
         Come back for the next edition, or go deeper into the source collection.
       </p>
       <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 font-mono text-[10px] tracking-[0.12em] text-[var(--color-muted)]">
-        <a
-          className="inline-flex min-h-11 items-center hover:text-[var(--color-accent)]"
-          href={briefNewsPageHref({ page: 1, day, region: brief.region, all: true })}
-        >
-          all stories →
-        </a>
+        {pageHref === briefNewsPageHref || (brief.news?.length ?? 0) > 0 ? (
+          <a
+            className="inline-flex min-h-11 items-center hover:text-[var(--color-accent)]"
+            href={pageHref({ page: 1, day, region: brief.region, all: true })}
+          >
+            all stories →
+          </a>
+        ) : null}
         <a
           className="inline-flex min-h-11 items-center hover:text-[var(--color-accent)]"
           href="/data"

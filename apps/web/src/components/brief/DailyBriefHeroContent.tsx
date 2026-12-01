@@ -80,21 +80,26 @@ function BriefReadingKey({ hasNews }: { hasNews: boolean }) {
   );
 }
 
-export function DailyBriefHeroContent({
-  brief,
-  region,
-  editionDate,
-  editionDay = 'today',
-  signalOnly = false,
-  regionPicker,
-}: {
+interface DailyBriefHeroProps {
   brief: BriefSnapshot;
   region: Region;
   editionDate?: string;
   editionDay?: 'today' | 'yesterday' | 'earlier';
   signalOnly?: boolean;
+  heading?: string;
   regionPicker: ReactNode;
-}) {
+}
+
+export function DailyBriefHeroContent(props: DailyBriefHeroProps) {
+  const {
+    brief,
+    region,
+    editionDate,
+    editionDay = 'today',
+    signalOnly = false,
+    heading,
+    regionPicker,
+  } = props;
   const generated = brief.generatedAt.slice(0, 16).replace('T', ' ');
   const date = editionDate ?? brief.generatedAt.slice(0, 10);
   const contents = briefContents(brief);
@@ -124,9 +129,10 @@ export function DailyBriefHeroContent({
       <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
         <div>
           <h1 className="max-w-3xl text-4xl font-medium leading-[1.05] tracking-[-0.03em] text-[var(--color-fg)] sm:text-5xl">
-            {signalOnly
-              ? `${editionDay === 'today' ? 'today’s' : editionDay === 'yesterday' ? 'yesterday’s' : 'earlier'} brief.`
-              : 'what changed, why it matters, and what remains uncertain.'}
+            {heading ??
+              (signalOnly
+                ? `${editionDay === 'today' ? 'today’s' : editionDay === 'yesterday' ? 'yesterday’s' : 'earlier'} brief.`
+                : 'what changed, why it matters, and what remains uncertain.')}
           </h1>
           <p className="mt-4 max-w-[70ch] text-sm leading-6 text-[var(--color-muted)]">
             {signalOnly

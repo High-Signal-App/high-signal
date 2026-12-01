@@ -9,6 +9,8 @@ import { SITE_URL, SITE_TWITTER } from '@/lib/site';
 interface Props { title: string; description: string; pathname: string; index?: boolean }
 const { title, description, pathname, index = true } = Astro.props;
 const canonical = new URL(pathname, SITE_URL).href;
+const dailyStatic = import.meta.env.PUBLIC_DAILY_STATIC_BRIEF === true;
+const assetPrefix = dailyStatic ? '/daily' : '';
 ---
 <!doctype html>
 <html lang="en" data-theme="ink" data-mode="dark" data-reading-view="brief">
@@ -18,12 +20,12 @@ const canonical = new URL(pathname, SITE_URL).href;
     <title>{title}</title>
     <meta name="description" content={description} />
     {index && <meta name="ai-summary" content={description} />}
-    {index && <link rel="alternate" type="text/markdown" href={new URL(markdownPathFor(pathname), SITE_URL).href} />}
+    {index && <link rel="alternate" type="text/markdown" href={new URL(dailyStatic ? '/daily/index.md' : markdownPathFor(pathname), SITE_URL).href} />}
     <SiteOrganizationJsonLd />
     <meta name="robots" content={index ? 'index, follow, max-image-preview:large' : 'noindex, follow'} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href={`${assetPrefix}/favicon.svg`} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={`${assetPrefix}/apple-touch-icon.png`} />
     <link rel="alternate" type="application/rss+xml" href="/signals/rss" title="High Signal — published signals" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
@@ -43,10 +45,14 @@ const canonical = new URL(pathname, SITE_URL).href;
   <body class="min-h-dvh font-sans antialiased">
     <ReaderHeader />
     <slot />
-    <SiteFooter />
-    <script src="/studio-footer/14712fdf622b5a02cb1cedb481356b6ad00a5132/footer.js" type="module" is:inline></script>
+    <SiteFooter assetPrefix={assetPrefix} staticOnly={dailyStatic} />
+    {!dailyStatic && <script src="/studio-footer/14712fdf622b5a02cb1cedb481356b6ad00a5132/footer.js" type="module" is:inline></script>}
     <script>
-      import '../browser';
+      if (import.meta.env.PUBLIC_DAILY_STATIC_BRIEF === true) {
+        void import('../daily-brief-navigation');
+      } else {
+        void import('../browser');
+      }
     </script>
   </body>
 </html>

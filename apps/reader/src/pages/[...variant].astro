@@ -1,0 +1,31 @@
+---
+import { paginateBriefNews } from '@high-signal/shared';
+import { BriefContent } from '../components/BriefContent';
+import { dailyBriefPath } from '../daily-brief-path';
+import { briefInput } from '../input';
+import ReaderLayout from '../layouts/ReaderLayout.astro';
+
+export function getStaticPaths() {
+  if (process.env.READER_BUILD_MODE !== 'daily-static' || !briefInput) return [];
+  const { entries, capturedAt } = briefInput;
+  const pageCounts = Object.fromEntries(entries.map(({ day, brief }) => {
+    const { pageCount, total } = paginateBriefNews({ news: brief.news ?? [] });
+    return [`${day}/${brief.region}`, total ? pageCount : 0];
+  }));
+  return entries.flatMap((entry) => {
+    const { day, brief } = entry;
+    const pages: (number | undefined)[] = [undefined];
+    for (let page = 1; page <= pageCounts[`${day}/${brief.region}`]; page++) pages.push(page);
+    return pages.map((newsPage) => ({
+      params: { variant: dailyBriefPath(day, brief.region, newsPage).slice('/daily/'.length) || undefined },
+      props: { entry, newsPage, capturedAt, pageCounts },
+    }));
+  });
+}
+const { entry, capturedAt, newsPage, pageCounts } = Astro.props;
+const pathname = dailyBriefPath(entry.day, entry.brief.region, newsPage);
+---
+<ReaderLayout title="High Signal — Daily Brief" description="The published High Signal edition with attributed technology, startup, and finance reporting and evidence-qualified signals." pathname={pathname} index={pathname === '/daily/'}>
+  {pathname === '/daily/' && <span hidden data-brief-page-counts={JSON.stringify(pageCounts)} />}
+  <BriefContent brief={entry.brief} day={entry.day} capturedAt={capturedAt} dailyStatic newsPage={newsPage} />
+</ReaderLayout>
