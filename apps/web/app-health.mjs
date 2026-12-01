@@ -23,13 +23,15 @@ export function normalizeWebRoute(pathname) {
 }
 
 export function observeWebRequest(request, response, startedAt, env, ctx, cacheSummary = null) {
-  const summary = summarizeTraffic(request);
-  const cache = cacheSummaryProps(cacheSummary);
+  const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
+  const summary = diagnostics ? summarizeTraffic(request) : null;
+  const cache = diagnostics ? cacheSummaryProps(cacheSummary) : null;
   // Rejected bursts still enter the bounded traffic summary. Do not turn
   // every cheap rejection into another Worker invocation and D1 write.
-  const route = response?.headers.has('x-high-signal-guard')
-    ? null
-    : normalizeWebRoute(new URL(request.url).pathname);
+  const route =
+    env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1' && !response?.headers.has('x-high-signal-guard')
+      ? normalizeWebRoute(new URL(request.url).pathname)
+      : null;
   const key =
     typeof env?.APP_HEALTH_INGEST_KEY === 'string' ? env.APP_HEALTH_INGEST_KEY.trim() : '';
   if (!key || (!route && !summary && !cache)) return;
