@@ -26,18 +26,11 @@ if (
 
 const daily = resolve(output, 'daily');
 for (const { day, brief } of input.entries) {
-  const latestGlobal = day === 'today' && brief.region === 'global';
-  if (
-    day === 'yesterday'
-      ? brief.editionDate !== yesterday
-      : ![input.editionDay, yesterday].includes(brief.editionDate)
-  ) {
+  if (brief.editionDate !== (day === 'yesterday' ? yesterday : input.editionDay)) {
     throw new Error(
       `Edition date is outside the public publication window: ${day}/${brief.region}`
     );
   }
-  if (latestGlobal && brief.editionDate !== input.editionDay)
-    throw new Error('Latest Brief and publication marker dates disagree');
   const relative =
     day === 'today' && brief.region === 'global' ? 'index.html' : `${day}/${brief.region}.html`;
   const html = readFileSync(resolve(build, relative), 'utf8');

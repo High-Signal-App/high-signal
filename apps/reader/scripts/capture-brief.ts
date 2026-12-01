@@ -46,10 +46,22 @@ export async function captureBrief(
       if (brief.editionDate !== istDay(now) && brief.editionDate !== istDay(now, -1)) {
         throw new Error('Protected history cannot enter a reader publication');
       }
+      if (mode === 'daily-static') {
+        if (brief.editionDate !== istDay(now, day === 'yesterday' ? -1 : 0)) {
+          throw new Error('Static Brief view must match its intended edition date');
+        }
+        if (region === 'global' && day === 'today' && !isCurrentDailyStaticEdition(brief, now)) {
+          throw new Error(
+            'Today’s edition is not qualified; keep serving the last published build'
+          );
+        }
+      }
       entries.push({
         day,
         brief:
-          mode === 'daily-static' ? { ...brief, readerEdition: buildReaderEdition(brief) } : brief,
+          mode === 'daily-static' && brief.publishStatus === 'published'
+            ? { ...brief, readerEdition: buildReaderEdition(brief) }
+            : brief,
       });
     }
   }
@@ -65,18 +77,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     new Date(),
     mode
   );
-  const currentGlobal = input.entries.find(
-    ({ day, brief }) => day === 'today' && brief.region === 'global'
-  );
-  if (
-    mode === 'daily-static' &&
-    (!currentGlobal ||
-      !isCurrentDailyStaticEdition(currentGlobal.brief, new Date(input.capturedAt)))
-  ) {
-    throw new Error(
-      'Today’s edition is not qualified; keep serving the last published daily build'
-    );
-  }
   if (
     input.entries.some(
       ({ day, brief }) =>

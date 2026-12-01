@@ -107,14 +107,31 @@ test('static capture keeps qualified content alongside an honestly unavailable I
   );
 });
 
-test('static capture never consults the date index or history before yesterday', async () => {
-  const source = reader({ '2026-09-30': edition('2026-09-30') });
+test('a missing static edition stays empty on its own date and never looks back', async () => {
+  const source = reader({ '2026-10-01': edition('2026-10-01') });
   source.briefDates = async () => {
     assert.fail('must not read index for static capture');
   };
   const result = await resolveCurrentBrief(source, 'global', 'today', now, 'daily-static');
+  assert.equal(result.editionDate, '2026-10-02');
   assert.equal(result.publishStatus, 'pending');
+  assert.deepEqual(result.stocks, []);
+  assert.deepEqual(source.calls, ['2026-10-02']);
+  const previous = await resolveCurrentBrief(source, 'global', 'yesterday', now, 'daily-static');
+  assert.equal(previous.editionDate, '2026-10-01');
+  assert.equal(previous.publishStatus, 'published');
   assert.deepEqual(source.calls, ['2026-10-02', '2026-10-01']);
+  const missing = reader({});
+  const missingPrevious = await resolveCurrentBrief(
+    missing,
+    'global',
+    'yesterday',
+    now,
+    'daily-static'
+  );
+  assert.equal(missingPrevious.editionDate, '2026-10-01');
+  assert.equal(missingPrevious.publishStatus, 'pending');
+  assert.deepEqual(missing.calls, ['2026-10-01']);
 });
 
 test('only a qualified current global edition can attest to shared fallback caching', () => {

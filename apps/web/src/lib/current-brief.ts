@@ -14,6 +14,16 @@ interface BriefReader {
   briefDates(): Promise<{ dates: Array<{ date: string }> }>;
 }
 
+function ideasResearchUnavailable(receipt: ReturnType<typeof buildBriefEditionReceipt>): boolean {
+  const ideas = receipt.states.ideas;
+  return (
+    ideas.source === 'live' &&
+    ideas.status === 'unavailable' &&
+    ideas.reason === 'community_research_unavailable' &&
+    receipt.counts.ideas === 0
+  );
+}
+
 /** Trust the edition response and its evidence, never the date index alone. */
 function qualifiedEdition(
   brief: BriefSnapshot,
@@ -32,12 +42,7 @@ function qualifiedEdition(
   if (brief.stocks.some((item) => istDayFromTimestamp(item.publishedAt) !== date)) return false;
   const receipt = buildBriefEditionReceipt(brief);
   const news = brief.news ?? [];
-  const showIdeasUnavailable =
-    mode === 'daily-static' &&
-    receipt.states.ideas.source === 'live' &&
-    receipt.states.ideas.status === 'unavailable' &&
-    receipt.states.ideas.reason === 'community_research_unavailable' &&
-    receipt.counts.ideas === 0;
+  const showIdeasUnavailable = mode === 'daily-static' && ideasResearchUnavailable(receipt);
   const issues = receipt.issues.filter(
     (issue) =>
       !(news.length > 0 && issue.reason === 'edition_has_no_items') &&
@@ -50,6 +55,7 @@ function qualifiedEdition(
   );
   return (
     issues.length === 0 &&
+    (receipt.publishable || news.length > 0 || showIdeasUnavailable) &&
     sanitizeBriefNewsItems(news).length === news.length &&
     news.every((item) => Number.isFinite(Date.parse(item.event_at)))
   );
@@ -115,11 +121,10 @@ export async function resolveCurrentBrief(
     if (isChallenge(error)) return emptyBrief();
   }
 
-  // Static output never requests history beyond the two public editions it serves.
-  if (mode === 'daily-static' && day === 'yesterday') return emptyBrief();
+  // A missing static view shows its own date and an empty status.
+  if (mode === 'daily-static') return emptyBrief();
   try {
-    const dates =
-      mode === 'daily-static' ? [{ date: istDay(now, -1) }] : (await reader.briefDates()).dates;
+    const { dates } = await reader.briefDates();
     const candidates = [...new Set(dates.map((item) => item.date))]
       .filter((date) => istDayRange(date) !== null && date < requestedDate)
       .sort()
@@ -127,7 +132,7 @@ export async function resolveCurrentBrief(
     for (const date of candidates) {
       try {
         const brief = retainQualifiedNews(await reader.brief({ region, date }));
-        if (qualifiedEdition(brief, date, region, mode)) return brief;
+        if (qualifiedEdition(brief, date, region)) return brief;
       } catch (error) {
         unavailable = true;
         // A challenge is an access boundary, not a reason to try another route.

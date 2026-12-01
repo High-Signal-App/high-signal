@@ -43,6 +43,14 @@ async function main() {
       assert.ok(pairs.includes(`today/${region}`));
       assert.ok(pairs.includes(`yesterday/${region}`));
     }
+    calls.length = 0;
+    await assert.rejects(
+      captureBrief('https://reader-source.test', now, 'daily-static'),
+      /Today’s edition is not qualified/
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.searchParams.get('region'), 'global');
+    assert.equal(calls[0]?.searchParams.get('date'), istDay(now));
     const output = process.argv[2];
     if (output) {
       mkdirSync(dirname(output), { recursive: true });
