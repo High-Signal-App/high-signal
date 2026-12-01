@@ -7,7 +7,14 @@ if (location.pathname === '/daily/' && location.search) {
   const region = REGIONS.find((item) => item === query.get('region')) ?? ('global' as Region);
   const day = query.get('day') === 'yesterday' ? 'yesterday' : 'today';
   const newsPage = Number(query.get('news_page'));
-  const page = Number.isSafeInteger(newsPage) && newsPage > 0 ? newsPage : undefined;
+  const counts = JSON.parse(
+    document.querySelector<HTMLElement>('[data-brief-page-counts]')?.dataset.briefPageCounts ?? '{}'
+  );
+  const pageCount = counts[`${day}/${region}`] ?? 0;
+  const page =
+    Number.isSafeInteger(newsPage) && newsPage > 0 && pageCount > 0
+      ? Math.min(newsPage, pageCount)
+      : undefined;
   const path = dailyBriefPath(day, region, page);
   if (path !== location.pathname) location.replace(`${path}${location.hash}`);
 }

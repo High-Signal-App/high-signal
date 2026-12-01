@@ -3,6 +3,15 @@ import { resolve } from 'node:path';
 
 const [build, output, inputFile] = process.argv.slice(2).map((path) => resolve(path));
 const input = JSON.parse(readFileSync(inputFile, 'utf8'));
+const edition = new Date(`${input.editionDay}T12:00:00Z`);
+if (
+  !Number.isFinite(edition.valueOf()) ||
+  edition.toISOString().slice(0, 10) !== input.editionDay
+) {
+  throw new Error('Invalid Brief edition date');
+}
+edition.setUTCDate(edition.getUTCDate() - 1);
+const yesterday = edition.toISOString().slice(0, 10);
 const pairs = new Set(input.entries.map(({ day, brief }) => `${day}/${brief.region}`));
 const regions = input.entries.filter(({ day }) => day === 'today').map(({ brief }) => brief.region);
 if (
@@ -16,9 +25,19 @@ if (
 }
 
 const daily = resolve(output, 'daily');
-mkdirSync(output);
-mkdirSync(daily);
 for (const { day, brief } of input.entries) {
+  const latestGlobal = day === 'today' && brief.region === 'global';
+  if (
+    day === 'yesterday'
+      ? brief.editionDate !== yesterday
+      : ![input.editionDay, yesterday].includes(brief.editionDate)
+  ) {
+    throw new Error(
+      `Edition date is outside the public publication window: ${day}/${brief.region}`
+    );
+  }
+  if (latestGlobal && brief.editionDate !== input.editionDay)
+    throw new Error('Latest Brief and publication marker dates disagree');
   const relative =
     day === 'today' && brief.region === 'global' ? 'index.html' : `${day}/${brief.region}.html`;
   const html = readFileSync(resolve(build, relative), 'utf8');
@@ -28,7 +47,15 @@ for (const { day, brief } of input.entries) {
   ) {
     throw new Error(`Missing or incorrect published page: ${relative}`);
   }
+  if (
+    /<script[^>]*src=["'][^"']*(?:\/studio-footer\/|posthog|ingest\.sassmaker\.com)/i.test(html)
+  ) {
+    throw new Error(`Telemetry script in static Brief: ${relative}`);
+  }
 }
+// Build jobs use a fresh output directory. A pre-existing directory may contain stale files.
+mkdirSync(output);
+mkdirSync(daily);
 for (const path of [
   'index.html',
   'today',

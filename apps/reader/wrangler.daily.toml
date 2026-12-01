@@ -2,7 +2,10 @@ name = "high-signal-daily-brief"
 compatibility_date = "2026-10-13"
 workers_dev = false
 preview_urls = false
-routes = [{ pattern = "highsignal.app/daily/*", zone_name = "highsignal.app" }]
+routes = [
+  { pattern = "highsignal.app/daily", zone_name = "highsignal.app" },
+  { pattern = "highsignal.app/daily/*", zone_name = "highsignal.app" },
+]
 
 [assets]
 directory = ".generated/daily-public"

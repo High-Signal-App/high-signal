@@ -41,15 +41,40 @@ jobs:
         run: |
           pnpm --filter @high-signal/reader exec astro build --outDir .generated/daily-build
           node apps/reader/scripts/stage-daily-brief.mjs apps/reader/.generated/daily-build apps/reader/.generated/daily-public apps/reader/.generated/brief-input.json
+      - name: Save the live version for rollback
+        id: previous
+        if: steps.publication.outputs.ready == 'true' && steps.publication.outputs.existing == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          version=$(pnpm --filter @high-signal/web exec wrangler deployments status --json --config ../reader/wrangler.daily.toml | jq -er '.versions | if length == 1 and .[0].percentage == 100 then .[0].version_id else error("multiple live versions") end')
+          [[ "$version" =~ ^[a-f0-9-]{36}$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Publish the static edition atomically
+        id: deployment
         if: steps.publication.outputs.ready == 'true'
         run: pnpm --filter @high-signal/web exec wrangler deploy --config ../reader/wrangler.daily.toml --tag "$GITHUB_SHA"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Verify the published edition
+        id: verify
         if: steps.publication.outputs.ready == 'true'
         run: |
           date=$(node -p 'JSON.parse(require("node:fs").readFileSync("apps/reader/.generated/brief-input.json")).editionDay')
-          curl -fsS --retry 5 --retry-all-errors "https://highsignal.app/daily/?verify=$GITHUB_SHA" | grep -o "data-edition-date=\"$date\"" >/dev/null
-          test "$(curl -sS -o /dev/null -w '%{http_code}' "https://highsignal.app/daily/missing-$GITHUB_SHA")" = 404
+          for attempt in {1..6}; do
+            if curl -fsS --max-time 15 "https://highsignal.app/daily/?verify=$GITHUB_RUN_ID-$attempt" | grep -o "data-edition-date=\"$date\"" >/dev/null &&
+               test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "https://highsignal.app/daily/missing-$GITHUB_RUN_ID")" = 404; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+      - name: Restore the previous edition if publication fails
+        if: ${{ failure() && steps.previous.outputs.version != '' && (steps.deployment.outcome == 'failure' || steps.verify.outcome == 'failure') }}
+        env:
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm --filter @high-signal/web exec wrangler rollback "$PREVIOUS_VERSION" --config ../reader/wrangler.daily.toml --message 'Restore last verified Brief edition' --yes
