@@ -80,15 +80,7 @@ function BriefReadingKey({ hasNews }: { hasNews: boolean }) {
   );
 }
 
-export function DailyBriefHeroContent({
-  brief,
-  region,
-  editionDate,
-  editionDay = 'today',
-  signalOnly = false,
-  heading,
-  regionPicker,
-}: {
+interface DailyBriefHeroProps {
   brief: BriefSnapshot;
   region: Region;
   editionDate?: string;
@@ -96,7 +88,18 @@ export function DailyBriefHeroContent({
   signalOnly?: boolean;
   heading?: string;
   regionPicker: ReactNode;
-}) {
+}
+
+export function DailyBriefHeroContent(props: DailyBriefHeroProps) {
+  const {
+    brief,
+    region,
+    editionDate,
+    editionDay = 'today',
+    signalOnly = false,
+    heading,
+    regionPicker,
+  } = props;
   const generated = brief.generatedAt.slice(0, 16).replace('T', ' ');
   const date = editionDate ?? brief.generatedAt.slice(0, 10);
   const contents = briefContents(brief);
