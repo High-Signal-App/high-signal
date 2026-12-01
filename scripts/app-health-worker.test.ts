@@ -23,12 +23,28 @@ async function main() {
   };
   try {
     observeWebRequest(
+      new Request('https://highsignal.app/health'),
+      new Response(null, { status: 503 }),
+      Date.now() - 10,
+      { APP_HEALTH_INGEST_KEY: 'test-key' },
+      { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
+    );
+    assert.equal(deliveries.length, 0, 'default request observation sends no telemetry');
+    assert.equal(sent.length, 0);
+
+    sent.length = 0;
+    deliveries.length = 0;
+    observeWebRequest(
       new Request('https://highsignal.app/signals/private-slug?secret=hidden', {
         headers: { 'user-agent': 'Googlebot/2.1' },
       }),
       new Response(null, { status: 429 }),
       Date.now() - 10,
-      { APP_HEALTH_INGEST_KEY: 'test-key' },
+      {
+        APP_HEALTH_INGEST_KEY: 'test-key',
+        APP_HEALTH_DIAGNOSTICS: '1',
+        APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+      },
       { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
     );
     assert.equal(deliveries.length, 1);
@@ -53,7 +69,7 @@ async function main() {
 
     sent.length = 0;
     deliveries.length = 0;
-    const env = { APP_HEALTH_INGEST_KEY: 'test-key' };
+    const env = { APP_HEALTH_INGEST_KEY: 'test-key', APP_HEALTH_ENDPOINT_TELEMETRY: '1' };
     for (let i = 0; i < 200; i++) {
       observeWebRequest(
         new Request('https://highsignal.app/data'),
@@ -67,6 +83,7 @@ async function main() {
     const batches = sent.filter((entry) => entry.url.endsWith('/v1/ingest'));
     assert.equal(batches.length, 4, '200 requests must use four 50-event HTTP batches');
     assert.equal(batches.flatMap((entry) => entry.body.events).length, 200);
+    assert.equal(sent.length, batches.length, 'successful requests send no diagnostic logs');
 
     sent.length = 0;
     deliveries.length = 0;
@@ -80,7 +97,7 @@ async function main() {
           headers: { 'x-high-signal-guard': 'rate-limit' },
         }),
         Date.now(),
-        { APP_HEALTH_INGEST_KEY: 'test-key' },
+        env,
         { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
       );
     }
@@ -110,6 +127,15 @@ async function main() {
       new Response(null),
       Date.now(),
       env,
+      { waitUntil: (p: Promise<unknown>) => deliveries.push(p) },
+      cache
+    );
+    assert.equal(deliveries.length, 0, 'cache diagnostics alone do not send by default');
+    observeWebRequest(
+      fixtureRequest,
+      new Response(null),
+      Date.now(),
+      { ...env, APP_HEALTH_DIAGNOSTICS: '1' },
       { waitUntil: (p: Promise<unknown>) => deliveries.push(p) },
       cache
     );

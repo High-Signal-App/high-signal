@@ -12,6 +12,8 @@ export type AppHealthEnv = {
   APP_HEALTH_INGEST_URL?: string;
   APP_HEALTH_ENVIRONMENT?: string;
   APP_HEALTH_RELEASE?: string;
+  APP_HEALTH_DIAGNOSTICS?: string;
+  APP_HEALTH_ENDPOINT_TELEMETRY?: string;
   /** Fraction (0..1) of measured cache misses that log stage timings. Default 1. */
   APP_HEALTH_STAGE_SAMPLE_RATE?: string;
   ENVIRONMENT?: string;
@@ -179,25 +181,31 @@ export function observeApiRequest(
   env: AppHealthEnv,
   ctx: ExecutionContext
 ): void {
-  const summary = summarizeTraffic(request);
+  const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
+  const endpointTelemetry = env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
+  if (!diagnostics && !endpointTelemetry) return;
+  const summary = diagnostics ? summarizeTraffic(request) : null;
   const route = normalizeApiRoute(new URL(request.url).pathname);
+  const endpoint = endpointTelemetry ? route : null;
   const durationMs = Math.max(0, Math.round(Date.now() - startedAt));
-  if (!route && !summary) return;
+  const stages = diagnostics
+    ? stageTimingProps(
+        request,
+        response,
+        route,
+        durationMs,
+        stageSampleRate(env),
+        Math.random,
+        env.APP_HEALTH_RELEASE
+      )
+    : null;
+  if (!endpoint && !summary && !stages) return;
   const client = clientFor(env);
   if (!client) return;
-  const stages = stageTimingProps(
-    request,
-    response,
-    route,
-    durationMs,
-    stageSampleRate(env),
-    Math.random,
-    env.APP_HEALTH_RELEASE
-  );
-  if (route) {
+  if (endpoint) {
     client.record({
       method: request.method,
-      route: `/api${route}`,
+      route: `/api${endpoint}`,
       status_code: response?.status ?? 500,
       duration_ms: durationMs,
     });

@@ -67,14 +67,28 @@ describe('API App Health observer', () => {
       return new Response(null, { status: 202 });
     });
     vi.stubGlobal('fetch', fetchMock);
+    const ctx = {
+      waitUntil: (promise: Promise<unknown>) => deliveries.push(promise),
+    } as unknown as ExecutionContext;
+    observeApiRequest(
+      new Request('https://api.example/health'),
+      new Response(null, { status: 503 }),
+      Date.now(),
+      { APP_HEALTH_INGEST_KEY: 'secret' },
+      ctx
+    );
+    expect(deliveries).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
     observeApiRequest(
       new Request('https://api.example/signals/secret-slug?limit=100'),
       new Response('ok', { status: 200 }),
       Date.now() - 12,
-      { APP_HEALTH_INGEST_KEY: 'secret', APP_HEALTH_ENVIRONMENT: 'production' },
       {
-        waitUntil: (promise: Promise<unknown>) => deliveries.push(promise),
-      } as unknown as ExecutionContext
+        APP_HEALTH_INGEST_KEY: 'secret',
+        APP_HEALTH_ENVIRONMENT: 'production',
+        APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+      },
+      ctx
     );
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.all(deliveries);
@@ -91,7 +105,7 @@ describe('API App Health observer', () => {
       status_code: 200,
     });
     expect(ingest.events[0]).not.toHaveProperty('query');
-    if (endpoints.length > 1) expect(endpoints).toContain('https://ingest.sassmaker.com/v1/logs');
+    expect(endpoints).toEqual(['https://ingest.sassmaker.com/v1/ingest']);
   });
 
   it('fails open when the ingest backend errors and when no key is configured', async () => {
@@ -106,7 +120,7 @@ describe('API App Health observer', () => {
         new Request('https://api.example/health'),
         new Response(null, { status: 200 }),
         Date.now(),
-        { APP_HEALTH_INGEST_KEY: 'secret' },
+        { APP_HEALTH_INGEST_KEY: 'secret', APP_HEALTH_ENDPOINT_TELEMETRY: '1' },
         ctx
       )
     ).not.toThrow();
@@ -222,7 +236,7 @@ describe('API stage-timing logs (#198)', () => {
     expect(diagnosticSourceFamily('private-or-unknown-id')).toBe('other');
   });
 
-  it('logs source-detail stages without arbitrary IDs or query values', async () => {
+  it.each([undefined, '1'])('stage logs are opt-in (%s)', async (diagnostics) => {
     const d1 = createSqliteD1();
     applyMigrations(d1);
     vi.stubGlobal('caches', {
@@ -248,7 +262,13 @@ describe('API stage-timing logs (#198)', () => {
       new Request(
         'https://api.highsignal.app/data/sources/courtlistener?limit=7&date=2026-01-02&source=private-source-value'
       ),
-      { DB: d1.binding, ENVIRONMENT: 'test', APP_HEALTH_INGEST_KEY: 'secret' },
+      {
+        DB: d1.binding,
+        ENVIRONMENT: 'test',
+        APP_HEALTH_INGEST_KEY: 'secret',
+        APP_HEALTH_DIAGNOSTICS: diagnostics,
+        APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+      },
       { waitUntil: (promise: Promise<unknown>) => pending.push(promise) }
     );
     await vi.advanceTimersByTimeAsync(5000);
@@ -259,6 +279,11 @@ describe('API stage-timing logs (#198)', () => {
     const logs = bodies
       .filter(({ input }) => input.endsWith('/v1/logs'))
       .flatMap(({ body }) => (body['logs'] ?? []) as Array<Record<string, unknown>>);
+    expect(bodies.some(({ input }) => input.endsWith('/v1/ingest'))).toBe(true);
+    if (!diagnostics) {
+      expect(logs).toEqual([]);
+      return;
+    }
     const stage = logs.find((log) => log['event'] === 'api.stage_timing');
     expect(stage).toMatchObject({
       level: 'debug',

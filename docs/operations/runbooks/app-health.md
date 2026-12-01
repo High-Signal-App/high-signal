@@ -15,14 +15,20 @@ Select Highsignal / production in App Health:
 - Events: `source.opened`, `signal.opened`, `source.explored`, `company.opened`,
   `archive.opened`, and `history.unlocked`. Actions carry fixed names, not clicked
   URLs, link text, form inputs, or query values.
-- Endpoint health: `/web/...` and `/api/...` route templates distinguish the two
-  services. Gateway instrumentation includes handled cache responses and errors.
-- Logs: existing history access outcomes plus `traffic.summary`, with `surface`
-  identifying web or API. Select that event to inspect the coarse bot counters.
+- Endpoint telemetry: opt-in. When enabled, `/web/...` and `/api/...` route
+  templates distinguish the two services, including handled cache responses and errors.
+- Logs: existing history access outcomes. Traffic summaries, cache summaries,
+  and API stage timings are opt-in diagnostics.
 - Footer: Live analytics opens App Health's revocable public aggregate viewer.
   Its token is in the URL fragment. It grants no endpoint, log, or account access.
 
 ## Bot semantics and cost
+
+For a troubleshooting window, set `APP_HEALTH_DIAGNOSTICS=1` on the Worker being
+investigated to send diagnostics to App Health. Remove the variable when done.
+Use `APP_HEALTH_ENDPOINT_TELEMETRY=1` on that Worker if endpoint measurements are
+needed. Both switches default to off. Health endpoints and history access logs
+are independent of these settings.
 
 `verified_bot` requires Cloudflare's trusted verified-bot metadata. A bot claiming
 an identity in its user agent is only `declared_bot`. Recognizable scripted clients
@@ -81,9 +87,9 @@ already exist. Do not create a second project.
   allowed origins scoped to the production apex and www domains.
 - Open the live site in a real browser. Verify a fresh page view, an intentional
   reading event, and live presence in Highsignal / production.
-- Send a normal public API request and a declared-bot request. Confirm endpoint
-  and `traffic.summary` receipts. At low traffic, a pending summary may require
-  another request after a minute; its count is approximate.
+- When endpoint telemetry is enabled, send a normal public API request and
+  confirm its endpoint receipt. For an enabled diagnostics window, send a
+  declared-bot request and check `traffic.summary` for that surface.
 - Open the footer's public viewer in a signed-out browser. Verify aggregates
   load and no logs or private credentials are exposed. Exercise revocation using
   a separate temporary share before revoking the attached share.
