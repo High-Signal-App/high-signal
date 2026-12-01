@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { defaultStudio, renderStudioFooterHtml } from '@saas-maker/ui/footer-html';
 import { APP_HEALTH_LIVE_URL } from '@/lib/app-health-public';
 
-export function SiteFooter() {
+export function SiteFooter({ assetPrefix = '', staticOnly = false } = {}) {
   const footer = createElement('studio-footer', {
     'data-theme': 'ink',
     mode: 'full',
@@ -13,7 +13,7 @@ export function SiteFooter() {
         product: 'High Signal',
         url: 'https://highsignal.app',
         catalogId: 'high-signal',
-        capture: 'newsletter',
+        capture: staticOnly ? false : 'newsletter',
         variant: 'studio',
         studio: defaultStudio
           .filter(
@@ -27,7 +27,7 @@ export function SiteFooter() {
           'One free, public Daily Brief across technology, startups, and finance. Read the change, inspect its proof, then check the outcome.',
         privacyUrl: 'https://highsignal.app/privacy',
         art: {
-          src: '/footer-art/high-signal.webp',
+          src: `${assetPrefix}/footer-art/high-signal.webp`,
           alt: 'A signal-watch desk centers one daily sheet whose physical source ribbons remain visible. Scattered public-source slips pass through a narrow sorting aperture; a restrained tuning instrument and loose paper occupy the wings.',
           width: 2171,
           height: 724,

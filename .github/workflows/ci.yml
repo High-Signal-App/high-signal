@@ -58,6 +58,12 @@ jobs:
           READER_BUILD_MODE=brief pnpm --filter @high-signal/reader build
       - name: Verify real reader runtime and protected fallbacks
         run: node apps/web/scripts/verify-reader-runtime.mjs apps/reader/dist
+      - name: Build and check the static daily edition
+        run: |
+          node --test apps/reader/scripts/check-daily-publication.test.mjs
+          READER_BUILD_MODE=daily-static pnpm --filter @high-signal/reader exec astro build --outDir .generated/daily-build
+          node apps/reader/scripts/stage-daily-brief.mjs apps/reader/.generated/daily-build apps/reader/.generated/daily-public apps/reader/.generated/brief-input.json
+          pnpm --filter @high-signal/web exec wrangler deploy --dry-run --config ../reader/wrangler.daily.toml
       - name: Verify native record HTML runtime and cache isolation
         run: node apps/web/scripts/verify-record-html-runtime.mjs
       - name: Verify fallback ISR survives runtime restart

@@ -5,7 +5,7 @@ import { CompanyProfileContent } from '@/app/case-studies/[slug]/CompanyProfileC
 import { evaluateCompany } from '@web-root/public-corpus-policy.mjs';
 
 export function getStaticPaths() {
-  if (process.env['READER_BUILD_MODE'] === 'brief') return [];
+  if (['brief', 'daily-static'].includes(process.env['READER_BUILD_MODE'] ?? '')) return [];
   return CASE_STUDIES.map((study) => ({ params: { slug: study.slug }, props: { study } }));
 }
 const { study } = Astro.props;

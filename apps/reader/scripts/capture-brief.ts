@@ -7,7 +7,7 @@ import type { ReaderBriefInput } from '../src/input';
 // The existing shared/Web packages are CommonJS; use their native build-time boundary.
 const require = createRequire(import.meta.url);
 const { REGIONS, istDay } = require('@high-signal/shared') as typeof import('@high-signal/shared');
-const { resolveCurrentBrief } =
+const { canShareCurrentBrief, resolveCurrentBrief } =
   require('../../web/src/lib/current-brief') as typeof import('../../web/src/lib/current-brief');
 
 export async function captureBrief(apiBase: string, now = new Date()): Promise<ReaderBriefInput> {
@@ -51,6 +51,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const directory = fileURLToPath(new URL('../.generated/', import.meta.url));
   await mkdir(directory, { recursive: true });
   const input = await captureBrief(process.env['READER_API_URL'] ?? 'https://api.highsignal.app');
+  const currentGlobal = input.entries.find(
+    ({ day, brief }) => day === 'today' && brief.region === 'global'
+  );
+  if (
+    process.env.READER_BUILD_MODE === 'daily-static' &&
+    (!currentGlobal ||
+      !canShareCurrentBrief(currentGlobal.brief, 'global', 'today', new Date(input.capturedAt)))
+  ) {
+    throw new Error(
+      'Today’s edition is not qualified; keep serving the last published daily build'
+    );
+  }
   if (
     input.entries.some(
       ({ day, brief }) =>
