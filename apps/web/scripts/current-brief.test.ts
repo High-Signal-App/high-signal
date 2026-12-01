@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildReaderEdition, istDay, type BriefSnapshot, type Region } from '@high-signal/shared';
-import { canShareCurrentBrief, resolveCurrentBrief } from '../src/lib/current-brief';
+import {
+  canShareCurrentBrief,
+  isCurrentDailyStaticEdition,
+  resolveCurrentBrief,
+} from '../src/lib/current-brief';
 
 const now = new Date('2026-10-01T18:30:00Z');
 
@@ -77,6 +81,40 @@ test('published current edition needs no fallback', async () => {
   const source = reader({ '2026-10-02': current });
   assert.equal(await resolveCurrentBrief(source, 'global', 'today', now), current);
   assert.deepEqual(source.calls, ['2026-10-02']);
+});
+
+test('static capture keeps qualified content alongside an honestly unavailable Ideas section', async () => {
+  const current: BriefSnapshot = {
+    ...edition('2026-10-02'),
+    categoryStates: {
+      stocks: { status: 'ready', source: 'live', reason: null },
+      ideas: { status: 'unavailable', source: 'live', reason: 'community_research_unavailable' },
+      trends: { status: 'empty', source: 'live', reason: null },
+    },
+  };
+  const source = reader({ '2026-10-02': current });
+  assert.equal(await resolveCurrentBrief(source, 'global', 'today', now, 'daily-static'), current);
+  assert.equal(isCurrentDailyStaticEdition(current, now), true);
+  assert.equal(canShareCurrentBrief(current, 'global', 'today', now), false);
+  assert.deepEqual(source.calls, ['2026-10-02']);
+  assert.equal(isCurrentDailyStaticEdition({ ...current, stocks: [] }, now), false);
+  assert.equal(
+    isCurrentDailyStaticEdition(
+      { ...current, stocks: [{ ...current.stocks[0]!, provenance: undefined }] },
+      now
+    ),
+    false
+  );
+});
+
+test('static capture never consults the date index or history before yesterday', async () => {
+  const source = reader({ '2026-09-30': edition('2026-09-30') });
+  source.briefDates = async () => {
+    assert.fail('must not read index for static capture');
+  };
+  const result = await resolveCurrentBrief(source, 'global', 'today', now, 'daily-static');
+  assert.equal(result.publishStatus, 'pending');
+  assert.deepEqual(source.calls, ['2026-10-02', '2026-10-01']);
 });
 
 test('only a qualified current global edition can attest to shared fallback caching', () => {
