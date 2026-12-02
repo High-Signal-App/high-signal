@@ -18,6 +18,13 @@ Persisted records live in **Cloudflare D1** (events/signals/evidence/source docu
 
 Digg and MTS Situations are deliberate attention-layer exceptions. High Signal retains Digg's documented rolling feed payloads and cluster snapshots, while MTS retention is limited to rank, entity/topic and source-reference metadata. Both use dedicated tables and neither can become event evidence by itself.
 
+Digg capture payloads in D1 can be plain JSON or an object with
+`format: "high-signal-digg-gzip-v1"` and a `base64` field. Base64 decoding
+and then decompressing that field yields canonical UTF-8 JSON. The stored
+`raw_payload_hash` continues to hash the uncompressed canonical JSON.
+Repeated identical full-feed captures advance the feed's last-poll state
+while sharing the last retained body.
+
 Reddit is collected once into a private, immutable daily R2 partition. The scheduled pipeline and approved sibling products consume the same hash-verified compressed event export; they do not scrape Reddit independently. Reddit is attention metadata and cannot satisfy cite-or-kill.
 
 ## History / retention

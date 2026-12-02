@@ -55,6 +55,65 @@ describe('source document normalization', () => {
 });
 
 describe('retained article receipt repair through actual SQLite upserts', () => {
+  it('acknowledges repeated captures without updating an unchanged source receipt', async () => {
+    const database = createSqliteD1();
+    try {
+      applyMigrations(database);
+      database.exec(`
+        CREATE TABLE receipt_writes (n INTEGER NOT NULL);
+        CREATE TRIGGER count_receipt_updates AFTER UPDATE ON source_documents
+        BEGIN INSERT INTO receipt_writes VALUES (1); END;
+      `);
+      const event = {
+        source: 'news:replay',
+        sourceUrl: 'https://publisher.example/article',
+        publishedAt: '2026-11-26T08:00:00Z',
+        rawHash: 'stable-event',
+        content: 'Original body',
+      };
+      const capture = {
+        fetchedAt: '2026-11-26T09:00:00Z',
+        rawHash: 'stable-capture',
+        rawText: 'Original body',
+        rawJson: { outlet: 'Publisher' },
+        parsedFields: { documentKind: 'news_article' },
+      };
+      const push = async (sourceDocument?: typeof capture) => {
+        const result = await adminRoute.request(
+          '/events',
+          {
+            method: 'POST',
+            headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ events: [{ ...event, sourceDocument }] }),
+          },
+          { DB: database.binding, ADMIN_TOKEN: 'test' }
+        );
+        const receipt = await result.json();
+        expect(receipt).toMatchObject({
+          inserted: 1,
+          sourceDocuments: [{ rawHash: event.rawHash }],
+        });
+        return receipt;
+      };
+      const initial = await push(capture);
+      expect(await push(capture)).toEqual(initial);
+      expect(await push()).toEqual(initial);
+      expect(
+        await database.binding.prepare('SELECT COUNT(*) AS n FROM receipt_writes').first()
+      ).toEqual({ n: 0 });
+
+      expect(await push({ ...capture, rawText: 'Repaired body' })).toEqual(initial);
+      expect(
+        await database.binding.prepare('SELECT COUNT(*) AS n FROM receipt_writes').first()
+      ).toEqual({ n: 1 });
+      expect(
+        await database.binding.prepare('SELECT raw_text FROM source_documents').first()
+      ).toEqual({ raw_text: 'Repaired body' });
+    } finally {
+      database.close();
+    }
+  });
+
   it('preserves discovery context across explicit refreshes without retaining stale proof metadata', async () => {
     const database = createSqliteD1();
     try {

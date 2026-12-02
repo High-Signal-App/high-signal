@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canonicalAttentionUrl,
+  diggAdminRoute,
   evidenceSearchTokens,
   positionUpdate,
   median,
@@ -8,6 +9,7 @@ import {
   verificationReasons,
   type VerificationQueueRow,
 } from '../routes/admin-digg';
+import { applyMigrations, createSqliteD1 } from '../../test/sqlite-d1';
 
 function queueRow(
   shortId: string,
@@ -29,6 +31,58 @@ function queueRow(
 }
 
 describe('Digg attention normalization', () => {
+  it('writes full feed history only when the capture changes and still advances poll time', async () => {
+    const database = createSqliteD1();
+    try {
+      applyMigrations(database);
+      const start = Date.now() - 86_400_000;
+      const feedUrl = 'https://digg.com/ai-clusters-ranked.json';
+      const push = async (poll: number, hash: string, revision: number) => {
+        const retrievedAt = new Date(start + poll * 900_000).toISOString();
+        const response = await diggAdminRoute.request(
+          '/',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              feeds: [
+                {
+                  feedKind: 'ranked',
+                  feedUrl,
+                  retrievedAt,
+                  rawPayloadHash: hash,
+                  rawPayload: { revision, clusters: [] },
+                  clusters: [],
+                },
+              ],
+            }),
+          },
+          { DB: database.binding }
+        );
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ feeds: 1 });
+      };
+      await push(0, 'a', 1);
+      await push(1, 'a', 1);
+      expect(
+        await database.binding.prepare('SELECT COUNT(*) AS n FROM digg_feed_snapshots').first()
+      ).toEqual({ n: 1 });
+      expect(
+        await database.binding.prepare('SELECT last_retrieved_at FROM digg_feed_state').first()
+      ).toEqual({ last_retrieved_at: Math.floor((start + 900_000) / 1000) });
+      await push(2, 'a', 2); // Matching hash alone does not prove equality.
+      await push(3, 'a', 1); // A return to a previous payload is a new change.
+      const history = await database.binding
+        .prepare(
+          "SELECT json_extract(raw_payload, '$.revision') AS revision FROM digg_feed_snapshots ORDER BY retrieved_at"
+        )
+        .all();
+      expect(history.results).toEqual([{ revision: 1 }, { revision: 2 }, { revision: 1 }]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('calculates positive velocity when a cluster rises', () => {
     expect(positionUpdate(9, 4)).toEqual({ position: 4, delta: 5 });
     expect(positionUpdate(4, 9)).toEqual({ position: 9, delta: -5 });

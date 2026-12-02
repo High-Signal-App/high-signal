@@ -310,7 +310,16 @@ diggAdminRoute.post('/', async (c) => {
       c.env.DB.prepare(
         `INSERT INTO digg_feed_snapshots
           (id, feed_kind, feed_url, generated_at, retrieved_at, raw_payload_hash, raw_payload)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+         WHERE NOT EXISTS (
+           SELECT 1 FROM (
+             SELECT generated_at, raw_payload_hash, raw_payload FROM digg_feed_snapshots
+             WHERE feed_kind = ?2 AND retrieved_at <= ?5
+             ORDER BY retrieved_at DESC LIMIT 1
+           ) AS previous
+           WHERE previous.generated_at IS ?4
+             AND previous.raw_payload_hash = ?6 AND previous.raw_payload = ?7
+         )
          ON CONFLICT DO NOTHING`
       ).bind(
         await sha16(`digg-feed:${feed.feedKind}:${retrievedAt}:${feed.rawPayloadHash}`),
@@ -565,7 +574,10 @@ async function pendingVerificationRequests(d1: D1Database) {
               verification_attempts, verification_requested_at,
               verification_started_at, retrieved_at, position, position_delta,
               distinct_account_count,
-              (SELECT COALESCE(MAX(retrieved_at), 0) FROM digg_feed_snapshots)
+              MAX(
+                (SELECT COALESCE(MAX(last_retrieved_at), 0) FROM digg_feed_state),
+                (SELECT COALESCE(MAX(retrieved_at), 0) FROM digg_feed_snapshots)
+              )
                 AS latest_retrieved_at
        FROM digg_clusters
        WHERE ${ATTENTION_VERIFICATION_ELIGIBILITY_SQL}
