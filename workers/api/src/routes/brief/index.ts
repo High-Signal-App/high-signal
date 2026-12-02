@@ -23,4 +23,5 @@ export {
   dailyBriefCacheKey,
   parseDailyBriefRequest,
   precomputeBriefSnapshots,
+  ensureBriefSnapshotForValidation,
 } from './route';

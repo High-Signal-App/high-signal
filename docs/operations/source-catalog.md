@@ -16,7 +16,11 @@ Generic news, SCMP, and broader China-news RSS currently fetch linked article pa
 
 Persisted records live in **Cloudflare D1** (events/signals/evidence/source documents) plus git-versioned `signals/*.md`. The source audit records the access, retention, and terms risks that this compact catalog cannot express.
 
-Digg and MTS Situations are deliberate attention-layer exceptions. High Signal retains Digg's documented rolling feed payloads and cluster snapshots, while MTS retention is limited to rank, entity/topic and source-reference metadata. Both use dedicated tables and neither can become event evidence by itself.
+Digg and MTS Situations are deliberate attention-layer exceptions. High Signal
+retains Digg's documented rolling feed payloads and the current state of each
+cluster. The full feed preserves the upstream cluster objects for each capture.
+MTS retention is limited to rank, entity/topic and source-reference metadata.
+Both use dedicated tables and are ineligible as event evidence.
 
 Digg capture payloads in D1 can be plain JSON or an object with
 `format: "high-signal-digg-gzip-v1"` and a `base64` field. Base64 decoding

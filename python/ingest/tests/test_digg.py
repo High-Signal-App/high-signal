@@ -58,13 +58,13 @@ def test_parse_and_normalize_cluster_preserves_attention_without_evidence_credit
     assert cluster["confidenceContribution"] == "none"
     assert cluster["attentionContribution"] == "allowed"
     assert cluster["externalGeneratedAnalysis"] is None
-    for snapshot, original in ((feed, payload), (cluster, CLUSTER)):
-        stored = snapshot["rawPayload"]
-        assert stored["format"] == "high-signal-digg-gzip-v1"
-        restored = json.loads(gzip.decompress(base64.b64decode(stored["base64"], validate=True)))
-        assert restored == original
-        assert digg.payload_hash(restored) == snapshot["rawPayloadHash"]
-        assert stored == digg.compact_raw_payload(original)
+    assert cluster["rawPayload"] == CLUSTER
+    stored = feed["rawPayload"]
+    assert stored["format"] == "high-signal-digg-gzip-v1"
+    restored = json.loads(gzip.decompress(base64.b64decode(stored["base64"], validate=True)))
+    assert restored == payload
+    assert digg.payload_hash(restored) == feed["rawPayloadHash"]
+    assert stored == digg.compact_raw_payload(payload)
 
 
 def test_tiny_raw_payloads_stay_plain_when_compression_increases_size() -> None:

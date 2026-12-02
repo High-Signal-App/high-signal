@@ -242,7 +242,8 @@ def normalize_cluster(
         "attentionContribution": "allowed",
         "externalGeneratedAnalysis": _external_generated_analysis(cluster),
         "rawPayloadHash": payload_hash(cluster),
-        "rawPayload": compact_raw_payload(cluster),
+        # The live Brief reads engagement_sources from this JSON.
+        "rawPayload": cluster,
     }
 
 

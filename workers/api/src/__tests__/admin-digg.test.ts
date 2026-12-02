@@ -31,6 +31,60 @@ function queueRow(
 }
 
 describe('Digg attention normalization', () => {
+  it('preserves live cluster engagement and a full feed capture with no duplicate cluster history', async () => {
+    const database = createSqliteD1();
+    try {
+      applyMigrations(database);
+      const retrievedAt = new Date().toISOString();
+      const rawCluster = { short_id: 'cluster', engagement_sources: { canonical_source_count: 4 } };
+      const feed = { clusters: [rawCluster] };
+      const response = await diggAdminRoute.request(
+        '/',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            feeds: [
+              {
+                feedKind: 'ranked',
+                feedUrl: 'https://digg.com/ai-clusters-ranked.json',
+                retrievedAt,
+                rawPayload: feed,
+                rawPayloadHash: 'feed-hash',
+                clusters: [
+                  {
+                    sourceId: 'cluster-source',
+                    shortId: 'cluster',
+                    canonicalDiggUrl: 'https://digg.com/tech/cluster',
+                    title: 'Attention fixture',
+                    firstSeenAt: retrievedAt,
+                    retrievedAt,
+                    rawPayload: rawCluster,
+                    rawPayloadHash: 'cluster-hash',
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+        { DB: database.binding }
+      );
+      expect(await response.json()).toMatchObject({ feeds: 1, clusters: 1, snapshots: 0 });
+      const rows = await database.binding
+        .prepare(
+          `SELECT
+          (SELECT COUNT(*) FROM digg_cluster_snapshots) AS snapshots,
+          (SELECT raw_payload FROM digg_feed_snapshots) AS feed,
+          (SELECT json_extract(raw_payload, '$.engagement_sources.canonical_source_count')
+           FROM digg_clusters WHERE short_id = 'cluster') AS sources`
+        )
+        .first();
+      expect(rows).toEqual({ snapshots: 0, feed: JSON.stringify(feed), sources: 4 });
+    } finally {
+      database.close();
+    }
+  });
+
   it('writes full feed history only when the capture changes and still advances poll time', async () => {
     const database = createSqliteD1();
     try {
