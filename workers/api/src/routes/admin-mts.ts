@@ -263,25 +263,6 @@ mtsAdminRoute.post('/', async (c) => {
         JSON.stringify(situation.attentionMetrics ?? {}),
         entityId,
         situation.payloadHash
-      ),
-      c.env.DB.prepare(
-        `INSERT INTO mts_situation_snapshots
-          (id, situation_id, retrieved_at, position, position_delta, peak_position,
-           rank_score, distinct_source_count, attention_metrics, payload_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
-      ).bind(
-        await sha16(
-          `mts-situation:${situation.situationId}:${retrievedAt}:${situation.payloadHash}`
-        ),
-        situation.situationId,
-        retrievedAt,
-        rank.position,
-        rank.delta,
-        peakPosition,
-        situation.rankScore ?? null,
-        distinctSourceCount,
-        JSON.stringify(situation.attentionMetrics ?? {}),
-        situation.payloadHash
       )
     );
     normalized.set(situation.situationId, { situation, entityId, sourceUrls });
@@ -327,7 +308,7 @@ mtsAdminRoute.post('/', async (c) => {
   return c.json({
     feeds: 1,
     situations: normalized.size,
-    snapshots: normalized.size,
+    snapshots: 0,
     signalLinks,
     verificationRequests: await pendingVerificationRequests(c.env.DB),
     classification: {
