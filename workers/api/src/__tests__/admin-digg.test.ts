@@ -1,3 +1,4 @@
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalAttentionUrl,
@@ -37,8 +38,15 @@ describe('Digg attention normalization', () => {
       applyMigrations(database);
       const start = Date.now() - 86_400_000;
       const feedUrl = 'https://digg.com/ai-clusters-ranked.json';
-      const push = async (poll: number, hash: string, revision: number) => {
+      const push = async (poll: number, hash: string, revision: number, compressed = false) => {
         const retrievedAt = new Date(start + poll * 900_000).toISOString();
+        const payload = { revision, clusters: [] };
+        const rawPayload = compressed
+          ? {
+              format: 'high-signal-digg-gzip-v1',
+              base64: gzipSync(JSON.stringify(payload)).toString('base64'),
+            }
+          : payload;
         const response = await diggAdminRoute.request(
           '/',
           {
@@ -51,7 +59,7 @@ describe('Digg attention normalization', () => {
                   feedUrl,
                   retrievedAt,
                   rawPayloadHash: hash,
-                  rawPayload: { revision, clusters: [] },
+                  rawPayload,
                   clusters: [],
                 },
               ],
@@ -60,10 +68,24 @@ describe('Digg attention normalization', () => {
           { DB: database.binding }
         );
         expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({ feeds: 1 });
+        const result = await response.json();
+        expect(result).toMatchObject({ feeds: 1 });
+        return result;
       };
       await push(0, 'a', 1);
-      await push(1, 'a', 1);
+      const firstPoll = Math.floor(start / 1000);
+      const queue = database.binding.prepare(`
+        INSERT INTO digg_clusters
+          (short_id, source_id, canonical_digg_url, title, first_seen_at, retrieved_at, position,
+           raw_payload_hash, raw_payload, verification_status, verification_requested_at)
+        VALUES (?1, ?1, 'https://digg.com/tech/test', 'Public source candidate', ?2, ?3, ?4,
+                'fixture', '{}', 'requested', ?2)
+      `);
+      await queue.bind('stale-high-rank', firstPoll, firstPoll, 1).run();
+      await queue.bind('current-lower-rank', firstPoll, firstPoll + 850, 15).run();
+      expect(await push(1, 'a', 1)).toMatchObject({
+        verificationRequests: [{ shortId: 'current-lower-rank' }, { shortId: 'stale-high-rank' }],
+      });
       expect(
         await database.binding.prepare('SELECT COUNT(*) AS n FROM digg_feed_snapshots').first()
       ).toEqual({ n: 1 });
@@ -71,13 +93,24 @@ describe('Digg attention normalization', () => {
         await database.binding.prepare('SELECT last_retrieved_at FROM digg_feed_state').first()
       ).toEqual({ last_retrieved_at: Math.floor((start + 900_000) / 1000) });
       await push(2, 'a', 2); // Matching hash alone does not prove equality.
-      await push(3, 'a', 1); // A return to a previous payload is a new change.
+      await push(3, 'a', 1, true); // A return to a previous payload is a new change.
+      await push(4, 'a', 1, true);
       const history = await database.binding
-        .prepare(
-          "SELECT json_extract(raw_payload, '$.revision') AS revision FROM digg_feed_snapshots ORDER BY retrieved_at"
-        )
-        .all();
-      expect(history.results).toEqual([{ revision: 1 }, { revision: 2 }, { revision: 1 }]);
+        .prepare('SELECT raw_payload FROM digg_feed_snapshots ORDER BY retrieved_at')
+        .all<{ raw_payload: string }>();
+      const persisted = history.results.map((row) => JSON.parse(row.raw_payload));
+      expect(persisted).toHaveLength(3);
+      expect(persisted.slice(0, 2)).toEqual([
+        { revision: 1, clusters: [] },
+        { revision: 2, clusters: [] },
+      ]);
+      expect(persisted[2].format).toBe('high-signal-digg-gzip-v1');
+      expect(JSON.parse(gunzipSync(Buffer.from(persisted[2].base64, 'base64')).toString())).toEqual(
+        {
+          revision: 1,
+          clusters: [],
+        }
+      );
     } finally {
       database.close();
     }
