@@ -11,7 +11,7 @@ Status: production integration and live receipt checks verified on September 12,
 
 Select Highsignal / production in App Health:
 
-- Analytics: page views, live presence, visits and referring domains from the browser tracker.
+- Analytics: opt-in page views, live presence, visits and referring domains from the browser tracker.
 - Events: `source.opened`, `signal.opened`, `source.explored`, `company.opened`,
   `archive.opened`, and `history.unlocked`. Actions carry fixed names, not clicked
   URLs, link text, form inputs, or query values.
@@ -21,6 +21,11 @@ Select Highsignal / production in App Health:
   and API stage timings are opt-in diagnostics.
 - Footer: Live analytics opens App Health's revocable public aggregate viewer.
   Its token is in the URL fragment. It grants no endpoint, log, or account access.
+
+Browser analytics are disabled by default. To collect browser events for a
+troubleshooting build, set `NEXT_PUBLIC_APP_HEALTH_BROWSER_TELEMETRY=1` for the
+Next.js web build or `PUBLIC_APP_HEALTH_BROWSER_TELEMETRY=1` for the Astro reader
+build. The published static Daily Brief does not load the tracker.
 
 ## Bot semantics and cost
 
@@ -70,9 +75,7 @@ recorded in [the release receipt](../evidence/app-health-2026-09-12.json).
 - Private key: environment-scoped, persisted in High Signal Infisical prod and
   provisioned on both Workers. No private value is stored in this repository.
 
-The initial traffic includes controlled release verification. Leave the SDKs
-running and review trends, failures, quotas and costs after several days; no
-unattended review job has been created.
+The initial traffic includes controlled release verification.
 
 ## Future activation or recovery checklist
 
