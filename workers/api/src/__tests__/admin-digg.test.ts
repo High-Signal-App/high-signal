@@ -1,4 +1,3 @@
-import { gzipSync, gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalAttentionUrl,
@@ -41,12 +40,17 @@ describe('Digg attention normalization', () => {
       const push = async (poll: number, hash: string, revision: number, compressed = false) => {
         const retrievedAt = new Date(start + poll * 900_000).toISOString();
         const payload = { revision, clusters: [] };
-        const rawPayload = compressed
-          ? {
-              format: 'high-signal-digg-gzip-v1',
-              base64: gzipSync(JSON.stringify(payload)).toString('base64'),
-            }
-          : payload;
+        let rawPayload: unknown = payload;
+        if (compressed) {
+          const gzip = new Blob([JSON.stringify(payload)])
+            .stream()
+            .pipeThrough(new CompressionStream('gzip'));
+          const bytes = new Uint8Array(await new Response(gzip).arrayBuffer());
+          rawPayload = {
+            format: 'high-signal-digg-gzip-v1',
+            base64: btoa(String.fromCharCode(...bytes)),
+          };
+        }
         const response = await diggAdminRoute.request(
           '/',
           {
@@ -105,12 +109,9 @@ describe('Digg attention normalization', () => {
         { revision: 2, clusters: [] },
       ]);
       expect(persisted[2].format).toBe('high-signal-digg-gzip-v1');
-      expect(JSON.parse(gunzipSync(Buffer.from(persisted[2].base64, 'base64')).toString())).toEqual(
-        {
-          revision: 1,
-          clusters: [],
-        }
-      );
+      const bytes = Uint8Array.from(atob(persisted[2].base64), (char) => char.charCodeAt(0));
+      const decoded = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      expect(await new Response(decoded).json()).toEqual({ revision: 1, clusters: [] });
     } finally {
       database.close();
     }
