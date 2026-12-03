@@ -113,6 +113,9 @@ describe('source text storage', () => {
         raw_text_event_id: null,
         logical_text: original,
       });
+      expect(await (await post('/source-text-storage', batch)).json()).toMatchObject({
+        changed: 0,
+      });
     } finally {
       local.close();
     }

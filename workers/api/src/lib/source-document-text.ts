@@ -1,11 +1,7 @@
+import { sourceDocumentTextSql } from '@high-signal/db';
 import { sql } from 'drizzle-orm';
 
-/** The logical source text, including documents stored via an exact-match event. */
-export function sourceDocumentTextSql(table: 's' | 'source_documents'): string {
-  return `COALESCE(${table}.raw_text, (
-    SELECT stored_event.content FROM events stored_event WHERE stored_event.id = ${table}.raw_text_event_id
-  ))`;
-}
+export { sourceDocumentTextSql } from '@high-signal/db';
 
 export const sourceDocumentText = sql<string | null>`${sql.raw(
   sourceDocumentTextSql('source_documents')
