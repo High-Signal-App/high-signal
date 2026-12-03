@@ -132,7 +132,7 @@
       "source-map-js@>=1.0.0 <1.2.2": "1.2.2",
       "proxy-addr@>=1.1.0 <2.0.8": "2.0.8",
       "astro>vite": "8.1.6",
-      "miniflare>ws": "8.21.0",
+      "ws@^8": "8.23.0",
       "posthog-js>dompurify": "3.4.17"
     },
     "patchedDependencies": {
