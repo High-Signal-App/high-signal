@@ -79,7 +79,7 @@ describe('source text storage', () => {
       const linked = await read();
       await local.binding
         .prepare('UPDATE events SET content=? WHERE id=?')
-        .bind(correction, linked?.raw_text_event_id)
+        .bind(correction, linked?.['raw_text_event_id'])
         .run();
       expect(await read()).toEqual({
         raw_text: original,
@@ -88,7 +88,7 @@ describe('source text storage', () => {
       });
       await local.binding
         .prepare('UPDATE events SET content=? WHERE id=?')
-        .bind(original, linked?.raw_text_event_id)
+        .bind(original, linked?.['raw_text_event_id'])
         .run();
       expect(await (await post('/source-text-storage', batch)).json()).toMatchObject({
         changed: 1,
@@ -106,7 +106,7 @@ describe('source text storage', () => {
       });
       await local.binding
         .prepare('DELETE FROM events WHERE id=?')
-        .bind(linked?.raw_text_event_id)
+        .bind(linked?.['raw_text_event_id'])
         .run();
       expect(await read()).toEqual({
         raw_text: original,
