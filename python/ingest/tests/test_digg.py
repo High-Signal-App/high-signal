@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import gzip
 import json
 from datetime import datetime, timezone
 
@@ -34,10 +36,11 @@ CLUSTER = {
 
 
 def test_parse_and_normalize_cluster_preserves_attention_without_evidence_credit() -> None:
+    payload = {"metadata": {"generated_at": "2026-08-24T12:05:00Z"}, "clusters": [CLUSTER]}
     feed = digg.normalize_feed(
         "ranked",
         digg.FEEDS["ranked"],
-        {"metadata": {"generated_at": "2026-08-24T12:05:00Z"}, "clusters": [CLUSTER]},
+        payload,
         "2026-08-24T12:10:00+00:00",
     )
 
@@ -55,6 +58,18 @@ def test_parse_and_normalize_cluster_preserves_attention_without_evidence_credit
     assert cluster["confidenceContribution"] == "none"
     assert cluster["attentionContribution"] == "allowed"
     assert cluster["externalGeneratedAnalysis"] is None
+    assert cluster["rawPayload"] == CLUSTER
+    stored = feed["rawPayload"]
+    assert stored["format"] == "high-signal-digg-gzip-v1"
+    restored = json.loads(gzip.decompress(base64.b64decode(stored["base64"], validate=True)))
+    assert restored == payload
+    assert digg.payload_hash(restored) == feed["rawPayloadHash"]
+    assert stored == digg.compact_raw_payload(payload)
+
+
+def test_tiny_raw_payloads_stay_plain_when_compression_increases_size() -> None:
+    payload = {"clusters": []}
+    assert digg.compact_raw_payload(payload) == payload
 
 
 def test_documented_json_and_yaml_shapes_parse() -> None:

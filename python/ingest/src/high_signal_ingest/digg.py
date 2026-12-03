@@ -7,6 +7,8 @@ evidence or confidence pipeline by accident.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -39,9 +41,24 @@ TRACKING_KEYS = {
 }
 
 
+def _payload_bytes(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+
+
 def payload_hash(value: Any) -> str:
-    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(_payload_bytes(value)).hexdigest()
+
+
+def compact_raw_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = _payload_bytes(payload)
+    compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+    encoded = {
+        "format": "high-signal-digg-gzip-v1",
+        "base64": base64.b64encode(compressed).decode("ascii"),
+    }
+    if len(json.dumps(encoded, separators=(",", ":"))) >= len(raw):
+        return payload
+    return encoded
 
 
 def canonicalize_url(value: object, *, base: str = "https://digg.com") -> str | None:
@@ -225,6 +242,7 @@ def normalize_cluster(
         "attentionContribution": "allowed",
         "externalGeneratedAnalysis": _external_generated_analysis(cluster),
         "rawPayloadHash": payload_hash(cluster),
+        # The live Brief reads engagement_sources from this JSON.
         "rawPayload": cluster,
     }
 
@@ -253,7 +271,7 @@ def normalize_feed(
         "generatedAt": metadata.get("generated_at"),
         "retrievedAt": retrieved_at,
         "rawPayloadHash": payload_hash(payload),
-        "rawPayload": payload,
+        "rawPayload": compact_raw_payload(payload),
         "clusters": clusters,
     }
 
