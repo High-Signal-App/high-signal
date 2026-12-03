@@ -4,6 +4,11 @@
  * Modal scorer POSTs forward-return rows to /admin/scores.
  * CI / local sync-signals.ts POSTs frontmatter+body to /admin/sync to keep D1 in step with the git-versioned signals/ tree.
  */
+import {
+  changeSourceTextStorage,
+  SOURCE_TEXT_BATCH_SIZE,
+  sourceDocumentText,
+} from '../lib/source-document-text';
 import { Hono } from 'hono';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
@@ -83,6 +88,32 @@ adminRoute.route('/feed-sources', feedSourcesAdminRoute);
 adminRoute.route('/communities/research', communityReportingAdminRoute);
 adminRoute.route('/stock-data', stockDataAdminRoute);
 
+adminRoute.get('/source-text-storage', async (c) => {
+  const through = await c.env.DB.prepare(
+    'SELECT COALESCE(MAX(rowid), 0) AS through FROM source_documents'
+  ).first<number>('through');
+  return c.json({ through, batchSize: SOURCE_TEXT_BATCH_SIZE });
+});
+
+adminRoute.post('/source-text-storage', async (c) => {
+  const body = await c.req
+    .json<{ action?: unknown; after?: unknown; through?: unknown }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: 'invalid_source_text_range' }, 400);
+  const { action, after, through } = body;
+  if (
+    (action !== 'compact' && action !== 'rehydrate') ||
+    typeof after !== 'number' ||
+    !Number.isSafeInteger(after) ||
+    after < 0 ||
+    typeof through !== 'number' ||
+    !Number.isSafeInteger(through) ||
+    through <= after ||
+    through - after > SOURCE_TEXT_BATCH_SIZE
+  )
+    return c.json({ error: 'invalid_source_text_range' }, 400);
+  return c.json(await changeSourceTextStorage(c.env.DB, action, after, through));
+});
 /** Read-only, bounded corpus lookup for issuer-announcement verification. */
 adminRoute.post('/evidence/related', async (c) => {
   const body = await c.req.json<{ title?: unknown }>().catch(() => null);
@@ -470,7 +501,10 @@ adminRoute.post('/events', async (c) => {
             fetchedAt: sourceDocument.fetchedAt,
             publishedAt: sourceDocument.publishedAt,
             rawHash: sourceDocument.rawHash,
-            rawText: sourceDocument.rawText,
+            rawText: sql`CASE WHEN ${sourceDocumentText} IS excluded.raw_text
+              THEN ${schema.sourceDocuments.rawText} ELSE excluded.raw_text END`,
+            rawTextEventId: sql`CASE WHEN ${sourceDocumentText} IS excluded.raw_text
+              THEN ${schema.sourceDocuments.rawTextEventId} ELSE NULL END`,
             rawJson: sourceDocument.rawJson,
             // An article refresh can omit its earlier discovery discussion.
             // Retain only those context fields, never stale evidence metadata.

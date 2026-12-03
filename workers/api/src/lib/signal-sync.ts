@@ -1,3 +1,4 @@
+import { sourceDocumentText } from './source-document-text';
 import { eq, sql } from 'drizzle-orm';
 import {
   canonicalSourceUrl,
@@ -335,7 +336,7 @@ async function resolveSourceDocument(
       id: schema.sourceDocuments.id,
       canonicalUrl: schema.sourceDocuments.canonicalUrl,
       source: schema.sourceDocuments.source,
-      rawText: schema.sourceDocuments.rawText,
+      rawText: sourceDocumentText,
       parsedFields: sql<string | null>`${schema.sourceDocuments.parsedFields}`,
     })
     .from(schema.sourceDocuments)

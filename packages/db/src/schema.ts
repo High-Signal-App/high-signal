@@ -108,6 +108,7 @@ export const sourceDocuments = sqliteTable(
     publishedAt: integer('published_at', { mode: 'timestamp' }),
     rawHash: text('raw_hash').notNull(),
     rawText: text('raw_text'),
+    rawTextEventId: text('raw_text_event_id'),
     rawJson: text('raw_json', { mode: 'json' }),
     parsedFields: text('parsed_fields', { mode: 'json' }),
     createdAt: integer('created_at', { mode: 'timestamp' })
