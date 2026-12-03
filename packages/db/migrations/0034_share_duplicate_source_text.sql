@@ -1,6 +1,6 @@
 -- Additive until the compatible API reader is deployed and compaction starts.
 ALTER TABLE source_documents ADD COLUMN raw_text_event_id TEXT REFERENCES events(id)
-  CHECK (raw_text_event_id IS NULL OR raw_text IS NULL);
+  CONSTRAINT source_documents_raw_text_storage_ck CHECK (raw_text_event_id IS NULL OR raw_text IS NULL);
 
 CREATE INDEX source_documents_raw_text_event_idx ON source_documents(raw_text_event_id)
   WHERE raw_text_event_id IS NOT NULL;
