@@ -116,8 +116,6 @@ export const sourceDocuments = sqliteTable(
   },
   (t) => [
     uniqueIndex('source_documents_document_key_idx').on(t.documentKey),
-    index('source_documents_raw_hash_idx').on(t.rawHash),
-    index('source_documents_source_idx').on(t.source),
     index('source_documents_url_idx').on(t.canonicalUrl),
     index('source_documents_fetched_idx').on(t.fetchedAt),
   ]
