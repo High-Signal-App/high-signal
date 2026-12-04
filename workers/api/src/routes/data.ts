@@ -119,7 +119,7 @@ function sourceMatch(id: string, column: SQLiteColumn | SQL = schema.events.sour
   }
   const aliases = SOURCE_QUERY_ALIASES[id] ?? [id];
   const conditions = aliases.flatMap((alias) => [
-    eq(column, alias),
+    sql`${column} = ${alias}`,
     like(column, `${alias}:%`),
     sql`${column} GLOB ${`${alias}_*`}`,
   ]);
