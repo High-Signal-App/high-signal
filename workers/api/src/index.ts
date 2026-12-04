@@ -21,6 +21,15 @@ async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContex
       response = await handleHighSignalMcpRequest(request, env, ctx);
       return response;
     }
+    // A revoked record grant must not be bypassed by a pre-cutover edge cache entry.
+    if (
+      env.HISTORICAL_RECORD_OBJECTS &&
+      env.HISTORICAL_RECORD_GENERATION &&
+      /^\/data\/records\/[^/]+\/?$/.test(pathname)
+    ) {
+      response = await app.fetch(request, env, ctx);
+      return response;
+    }
     const cache =
       typeof caches === 'undefined' ? null : (caches as CacheStorage & { default: Cache }).default;
     response = await handlePublicApiCache(request, async () => app.fetch(request, env, ctx), {
