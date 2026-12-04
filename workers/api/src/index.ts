@@ -2,7 +2,11 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { app, type Env } from './app';
 import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
-import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
+import {
+  handlePublicApiCache,
+  isPublicCacheRequest,
+  publicApiCrawlerResponse,
+} from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
 import { dispatchDueWorkflows } from './lib/workflow-scheduler';
 import { precomputeUnpublishedBrief } from './routes/brief';
@@ -44,6 +48,8 @@ export class PublicApi extends WorkerEntrypoint<Env> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const crawlerResponse = publicApiCrawlerResponse(request);
+    if (crawlerResponse) return crawlerResponse;
     if (isPublicCacheRequest(request) && ctx?.exports?.PublicApi) {
       return ctx.exports.PublicApi.fetch(request);
     }
