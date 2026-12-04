@@ -114,7 +114,8 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
   return packed.length;
 }
 
-async function collectPage(db, ledger, feed, phase, columns, cutoff, limit, fromEpoch) {
+async function collectPage(ctx, feed, phase, columns, limit) {
+  const { db, ledger, cutoff, fromEpoch } = ctx;
   const { clock, tie, index } = tables[feed];
   const body = ['rowid', ...columns].map((c) => `"${feed}"."${c}"`).join(',');
   const fields =
@@ -170,11 +171,11 @@ async function collectPage(db, ledger, feed, phase, columns, cutoff, limit, from
 }
 
 async function archivePage(ctx, feed, phase, columns, limit) {
-  const { db, ledger, bucket, cutoff } = ctx;
+  const { ledger, bucket, cutoff } = ctx;
   // The caller owns this local ledger. A write transaction serializes any second runner.
   ledger.exec('BEGIN IMMEDIATE');
   try {
-    const page = await collectPage(db, ledger, feed, phase, columns, cutoff, limit, ctx.fromEpoch);
+    const page = await collectPage(ctx, feed, phase, columns, limit);
     const prior = ledger.prepare('SELECT revision FROM archive_rows WHERE feed=? AND id=?');
     const defer = ledger.prepare('INSERT OR REPLACE INTO archive_deferred VALUES(?,?,?)');
     const batch = [];
