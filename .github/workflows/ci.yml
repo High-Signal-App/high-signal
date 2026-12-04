@@ -65,7 +65,6 @@ jobs:
           READER_BUILD_MODE=daily-static pnpm --filter @high-signal/reader exec astro build --outDir .generated/daily-build
           node apps/reader/scripts/stage-daily-brief.mjs apps/reader/.generated/daily-build apps/reader/.generated/daily-public apps/reader/.generated/brief-input.json
           pnpm --filter @high-signal/web exec wrangler deploy --dry-run --config ../reader/wrangler.daily.toml
-          pnpm --filter @high-signal/web exec playwright install --only-shell chromium
           node apps/web/scripts/verify-static-daily-runtime.mjs
       - name: Verify native record HTML runtime and cache isolation
         run: node apps/web/scripts/verify-record-html-runtime.mjs

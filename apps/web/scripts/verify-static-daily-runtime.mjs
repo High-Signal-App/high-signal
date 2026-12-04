@@ -24,7 +24,7 @@ const worker = await startWorker({
 let browser;
 try {
   const origin = await worker.url;
-  browser = await chromium.launch();
+  browser = await chromium.launch({ channel: 'chrome' });
   const broken = new Set();
   const pages = [
     ['/daily/', 'daily/index.html'],
