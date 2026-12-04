@@ -36,6 +36,10 @@ jobs:
       - name: Capture the qualified daily edition
         if: steps.publication.outputs.ready == 'true'
         run: pnpm --filter @high-signal/reader capture
+      - name: Record edition checksums
+        continue-on-error: true
+        if: steps.publication.outputs.ready == 'true'
+        run: node apps/reader/scripts/edition-checksums.mjs apps/reader/.generated/brief-input.json
       - name: Build and validate static files
         if: steps.publication.outputs.ready == 'true'
         run: |
