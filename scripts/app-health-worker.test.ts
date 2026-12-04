@@ -23,6 +23,28 @@ async function main() {
   };
   try {
     observeWebRequest(
+      new Request('https://highsignal.app/brief/2026-12-04', {
+        headers: { 'User-Agent': 'Googlebot' },
+      }),
+      new Response(null, {
+        status: 403,
+        headers: { 'x-high-signal-guard': 'static-only-crawler' },
+      }),
+      Date.now(),
+      {
+        APP_HEALTH_INGEST_KEY: 'test-key',
+        APP_HEALTH_DIAGNOSTICS: '1',
+        APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+      },
+      { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
+    );
+    assert.equal(
+      deliveries.length,
+      0,
+      'blocked crawlers produce no endpoint or diagnostic telemetry'
+    );
+    assert.equal(sent.length, 0);
+    observeWebRequest(
       new Request('https://highsignal.app/health'),
       new Response(null, { status: 200 }),
       Date.now() - 10,

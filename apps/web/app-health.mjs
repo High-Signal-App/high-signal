@@ -40,6 +40,7 @@ function webRouteObservation(request, response, env) {
 }
 
 export function observeWebRequest(request, response, startedAt, env, ctx, cacheSummary = null) {
+  if (response?.headers.get('x-high-signal-guard') === 'static-only-crawler') return;
   const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
   const summary = diagnostics ? summarizeTraffic(request) : null;
   const cache = diagnostics ? cacheSummaryProps(cacheSummary) : null;
