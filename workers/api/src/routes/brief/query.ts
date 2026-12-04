@@ -954,9 +954,10 @@ export async function tryGetPrecomputedSnapshot(
       )
       .limit(1);
     if (rows.length === 0) return null;
-    return JSON.parse(
-      await resolveBriefJson(database, rows[0].briefJson, date, region)
-    ) as BriefSnapshot;
+    const stored = rows[0].briefJson;
+    const parsed = JSON.parse(stored);
+    const resolved = await resolveBriefJson(database, stored, date, region, parsed);
+    return (resolved === stored ? parsed : JSON.parse(resolved)) as BriefSnapshot;
   } catch (error) {
     if (error instanceof BriefArchiveUnavailable) throw error;
     // Table might not exist yet (pre-migration) — silently fall back.

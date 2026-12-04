@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DB } from '../db';
 
-export const BRIEF_ARCHIVE_PREFIX = '{"hsBriefArchiveV1":';
 const BYTE_LIMIT = 2_000_000;
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -11,16 +10,10 @@ function requireFormat(condition: unknown): asserts condition {
   if (!condition) throw new BriefArchiveUnavailable('Historical Brief failed its archive checks');
 }
 
-export function briefArchivePointer(text: string, date: string, region: string) {
-  if (!text.startsWith(BRIEF_ARCHIVE_PREFIX)) return null;
-  let fields: unknown;
-  try {
-    const pointer = JSON.parse(text);
-    requireFormat(Array.isArray(pointer.references));
-    fields = pointer.hsBriefArchiveV1;
-  } catch {
-    throw new BriefArchiveUnavailable('Invalid historical Brief pointer');
-  }
+export function briefArchivePointer(value: unknown, date: string, region: string) {
+  if (!value || typeof value !== 'object' || !('hsBriefArchiveV1' in value)) return null;
+  requireFormat('references' in value && Array.isArray(value.references));
+  const fields = value.hsBriefArchiveV1;
   requireFormat(Array.isArray(fields) && fields.length === 7);
   const [digest, day, edition, rowHash, byteLength, publicItemCount, citedItemCount] = fields;
   requireFormat(day === date && edition === region);
@@ -62,8 +55,14 @@ async function inflate(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 /** Read the stored JSON bytes before applying any existing publication or access policy. */
-export async function resolveBriefJson(database: DB, text: string, date: string, region: string) {
-  const pointer = briefArchivePointer(text, date, region);
+export async function resolveBriefJson(
+  database: DB,
+  text: string,
+  date: string,
+  region: string,
+  parsed: unknown = JSON.parse(text)
+) {
+  const pointer = briefArchivePointer(parsed, date, region);
   if (!pointer) return text;
   try {
     const row = await database.get<{ gzip_base64: string }>(sql`

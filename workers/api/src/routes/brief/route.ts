@@ -668,15 +668,15 @@ briefRoute.get('/dates', async (c) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {
             try {
-              const pointer = briefArchivePointer(r.globalBriefJson, r.date, 'global');
+              const parsed = JSON.parse(r.globalBriefJson);
+              const pointer = briefArchivePointer(parsed, r.date, 'global');
               discovery = pointer
                 ? {
                     publicItemCount: pointer.publicItemCount,
                     citedItemCount: pointer.citedItemCount,
                   }
-                : summarizeBriefDiscovery(JSON.parse(r.globalBriefJson) as BriefSnapshot);
-            } catch (error) {
-              if (error instanceof BriefArchiveUnavailable) throw error;
+                : summarizeBriefDiscovery(parsed as BriefSnapshot);
+            } catch {
               // A malformed snapshot is not safe to advertise for discovery.
             }
           }
@@ -688,9 +688,7 @@ briefRoute.get('/dates', async (c) => {
           };
         }),
     });
-  } catch (error) {
-    if (error instanceof BriefArchiveUnavailable)
-      return c.json({ error: 'brief_archive_unavailable' }, 503);
+  } catch {
     // Table might not exist yet (pre-migration) — return empty list.
     return c.json({ dates: [] });
   }

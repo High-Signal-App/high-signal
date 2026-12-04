@@ -26,6 +26,10 @@ test('the private archive preserves original JSON bytes and its citation strings
     for (const region of ['global', 'europe']) insert.run('2026-01-01', region, original, 'stamp');
     insert.run('2026-01-02', 'global', original, 'next');
     const args = [script, input, output, '2026-01-02'];
+    const rejected = spawnSync(cli, [script, input, output, '2999-01-01'], { encoding: 'utf8' });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /seven recent days/);
+    assert.equal(existsSync(output), false);
     const build = spawnSync(cli, args, { encoding: 'utf8' });
     assert.equal(build.status, 0, build.stderr);
     assert.equal(statSync(output).mode & 0o777, 0o600);

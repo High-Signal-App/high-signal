@@ -1,10 +1,17 @@
-/** Build a new private staging database from a restored High Signal D1 snapshot. */
+/**
+ * Build a private staging database from a restored High Signal D1 snapshot.
+ * Promotion requires both the current Worker and its retained rollback version to
+ * read the archive, plus an unchanged, verified copy of each original row. Before
+ * deploying an older reader, restore original JSON only where the stored pointer
+ * and computed_at still match. Preserve later edits and verify the historic API.
+ */
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, linkSync, openSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { istDay } from '../packages/shared/src/core/history-access';
 import { summarizeBriefDiscovery, type BriefSnapshot } from '../packages/shared/src/core/brief';
 
 const byteLimit = 2_000_000;
@@ -88,6 +95,8 @@ function main() {
       'Usage: tsx scripts/build-brief-history-archive.ts restored.sqlite new-private.sqlite YYYY-MM-DD'
     );
   }
+  if (before > istDay(new Date(), -7))
+    throw new Error('Keep at least seven recent days in the original format');
   const input = new DatabaseSync(original, { readOnly: true });
   const staging = destination + '.partial-' + randomUUID();
   closeSync(openSync(staging, 'wx', 0o600));

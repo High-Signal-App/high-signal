@@ -4,6 +4,7 @@ import { createHistoryGrant } from '../lib/history-access';
 import { db } from '../db';
 import { resolveBriefJson } from '../lib/brief-history-archive';
 import { briefRoute } from '../routes/brief';
+import { dataRoute } from '../routes/data';
 
 const date = '2026-04-01';
 const json =
@@ -72,6 +73,13 @@ describe('immutable Brief day archives', () => {
         .run();
       for (const r of archived.pointers) {
         expect(await resolveBriefJson(db(binding), r.pointer, date, r.region)).toBe(json);
+        const record = JSON.parse(r.pointer);
+        const reserialized = JSON.stringify(
+          { references: record.references, hsBriefArchiveV1: record.hsBriefArchiveV1 },
+          null,
+          2
+        );
+        expect(await resolveBriefJson(db(binding), reserialized, date, r.region)).toBe(json);
         expect(JSON.parse(r.pointer).references).toEqual(
           expect.arrayContaining(['a123456789abcdef', 'Crème 🌷 https://example.org/a?x=1'])
         );
@@ -98,6 +106,19 @@ describe('immutable Brief day archives', () => {
       const missing = await daily();
       expect(missing.status).toBe(503);
       expect(missing.headers.get('cache-control')).toBe('private, no-store');
+      const exportDay = await dataRoute.request('http://test/daily?date=' + date, {}, env);
+      expect(exportDay.status).toBe(200);
+      expect(await exportDay.json()).toMatchObject({ attentionAvailable: false });
+      // A corrupt summary masks only that edition's discovery counts.
+      await binding
+        .prepare('UPDATE daily_brief_snapshots SET brief_json=? WHERE date=? AND region=?')
+        .bind('{"hsBriefArchiveV1":[],"references":[]}', date, 'global')
+        .run();
+      const partial = await dates();
+      expect(partial.status).toBe(200);
+      expect(await partial.json()).toMatchObject({
+        dates: [{ date, regionCount: 2, publicItemCount: 0 }],
+      });
     } finally {
       test.close();
     }
