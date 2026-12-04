@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { dailyPublicationStatus } from '../packages/shared/daily-publication-status.mjs';
+import { dailyPublicationStatus } from '../apps/reader/scripts/check-daily-publication.mjs';
 import { researchCommunityBrief } from './research-community-brief.mjs';
 
 const API = process.env.API_BASE ?? 'https://api.highsignal.app';

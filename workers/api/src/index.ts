@@ -5,7 +5,7 @@ import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mc
 import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
 import { dispatchDueWorkflows, workflowsDueAt } from './lib/workflow-scheduler';
-import { ensureBriefSnapshotForValidation } from './routes/brief';
+import { ensureBriefSnapshotForValidation, precomputeUnpublishedBrief } from './routes/brief';
 import { planBriefRecovery } from './lib/brief-recovery';
 import { observeApiRequest } from './app-health';
 
@@ -65,7 +65,13 @@ export default {
     );
     const due = workflowsDueAt(scheduledAt);
     const workflows = env.GITHUB_WORKFLOW_TOKEN
-      ? planBriefRecovery(scheduledAt, due, () => ensureBriefSnapshotForValidation(env))
+      ? planBriefRecovery(
+          scheduledAt,
+          due,
+          () => ensureBriefSnapshotForValidation(env),
+          () => env.BRIEF_CACHE?.get('brief:verified-static-day:v1') ?? Promise.resolve(null),
+          () => precomputeUnpublishedBrief(env)
+        )
       : Promise.resolve(due);
     ctx.waitUntil(
       workflows

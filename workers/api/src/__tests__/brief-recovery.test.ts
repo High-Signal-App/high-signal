@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { planBriefRecovery } from '../lib/brief-recovery';
 import { workflowsDueAt } from '../lib/workflow-scheduler';
 
-const published = (editionDate: string) => async () => Response.json({ editionDate });
+const published = (editionDate: string) => async () => editionDate;
+const complete = async () => null;
 const slots = (day: string) =>
   Array.from({ length: 48 }, (_, i) => new Date(Date.parse(day + 'T00:00:00Z') + i * 1800000));
 
@@ -15,7 +16,7 @@ describe('static daily Brief scheduling', () => {
       for (const at of [...slots(day), new Date(day + 'T00:17:00Z')]) {
         const date = at.getUTCHours() === 4 && at.getUTCMinutes() === 0 ? '2026-12-02' : day;
         markers.mockImplementation(published(date));
-        const planned = await planBriefRecovery(at, workflowsDueAt(at), ensure, markers);
+        const planned = await planBriefRecovery(at, workflowsDueAt(at), ensure, markers, complete);
         const validator = planned.find((v) => v.purpose === 'validate');
         if (validator) {
           expect(planned[0]).toEqual(validator);
@@ -27,6 +28,29 @@ describe('static daily Brief scheduling', () => {
     }
     expect(ensure).toHaveBeenCalledTimes(2);
     expect(markers).toHaveBeenCalledTimes(8);
+  });
+
+  it('preserves regional API recovery once for an already-published day and keeps feed dispatch independent', async () => {
+    const at = new Date('2026-12-04T04:00:00Z');
+    const ensure = vi.fn(async () => {});
+    const check = vi.fn(async () => {
+      throw new Error('KV read unavailable');
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const plan = await planBriefRecovery(
+        at,
+        workflowsDueAt(at),
+        ensure,
+        published('2026-12-04'),
+        check
+      );
+      expect(plan.map((v) => v.purpose)).toEqual(['digg', 'mts']);
+      expect(check).toHaveBeenCalledOnce();
+      expect(ensure).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('recovers a missed validation, refreshes old evidence only once and stops after the bounded window', async () => {
@@ -41,7 +65,8 @@ describe('static daily Brief scheduling', () => {
         async () => {
           ensures.push(time);
         },
-        published('2026-12-03')
+        published('2026-12-03'),
+        complete
       );
       if (planned[0]?.purpose === 'validate') validations.push(time);
       const refresh = planned.find((v) => v.inputs?.['fetch_only'] === 'true');
@@ -71,7 +96,7 @@ describe('static daily Brief scheduling', () => {
       });
       const planned = async (hour: string) => {
         const at = new Date(`2026-12-04T${hour}:00Z`);
-        return (await planBriefRecovery(at, workflowsDueAt(at), ensure, fetcher)).map(
+        return (await planBriefRecovery(at, workflowsDueAt(at), ensure, fetcher, complete)).map(
           (v) => v.purpose
         );
       };

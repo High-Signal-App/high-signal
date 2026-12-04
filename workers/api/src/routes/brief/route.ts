@@ -567,6 +567,38 @@ async function precomputeBriefRegion(
   }
 }
 
+async function hasRegionalCandidates(database: D1Database, day: string) {
+  const placeholders = PRECOMPUTED_REGIONS.map(() => '?').join(',');
+  const { results } = await database
+    .prepare(
+      `SELECT region FROM daily_brief_snapshots WHERE date=? AND region IN (${placeholders})`
+    )
+    .bind(day, ...PRECOMPUTED_REGIONS)
+    .all<{ region: Region }>();
+  const present = new Set(results.map((row) => row.region));
+  return PRECOMPUTED_REGIONS.every((region) => present.has(region));
+}
+
+/** Cron can leave all five indexed API candidates alone after their static edition is live. */
+export async function precomputeUnpublishedBrief(env: {
+  DB: D1Database;
+  BRIEF_CACHE?: KVNamespace;
+}) {
+  if (env.BRIEF_CACHE) {
+    const today = istDay();
+    try {
+      if (
+        (await env.BRIEF_CACHE.get('brief:verified-static-day:v1')) === today &&
+        (await hasRegionalCandidates(env.DB, today))
+      )
+        return null;
+    } catch (error) {
+      console.warn('[cron] unable to confirm published Brief candidates', error);
+    }
+  }
+  return precomputeBriefSnapshots(env);
+}
+
 export async function precomputeBriefSnapshots(env: {
   DB: D1Database;
   BRIEF_CACHE?: KVNamespace;
@@ -602,8 +634,14 @@ export async function ensureBriefSnapshotForValidation(env: {
   DB: D1Database;
   BRIEF_CACHE?: KVNamespace;
 }): Promise<void> {
-  const current = await tryGetPrecomputedSnapshot(db(env.DB), istDay(), 'global');
-  if (current && buildDailyBriefReceipt(current).publishable) return;
+  const day = istDay();
+  const current = await tryGetPrecomputedSnapshot(db(env.DB), day, 'global');
+  if (
+    current &&
+    buildDailyBriefReceipt(current).publishable &&
+    (await hasRegionalCandidates(env.DB, day))
+  )
+    return;
   const result = await precomputeBriefSnapshots(env);
   if (!result.globalPublished) throw new Error('global Brief recovery did not publish');
 }

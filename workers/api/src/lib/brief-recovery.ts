@@ -1,4 +1,4 @@
-import { dailyPublicationStatus } from '@high-signal/shared/daily-publication-status.mjs';
+import { istDay } from '@high-signal/shared';
 import type { ScheduledWorkflow } from './workflow-scheduler';
 
 const validate: ScheduledWorkflow = { workflow: 'cron-validate-brief.yml', purpose: 'validate' };
@@ -17,7 +17,8 @@ export async function planBriefRecovery(
   scheduledAt: Date,
   workflows: ScheduledWorkflow[],
   ensureCandidate: () => Promise<void>,
-  fetcher: typeof fetch = fetch
+  readPublishedDay: () => Promise<string | null>,
+  checkPublishedCandidates: () => Promise<unknown>
 ): Promise<ScheduledWorkflow[]> {
   const time = scheduledAt.toISOString().slice(11, 16);
   if (!['04:00', '04:30', '05:00', '05:30'].includes(time)) return workflows;
@@ -25,11 +26,25 @@ export async function planBriefRecovery(
   const regular = workflows.filter((workflow) => workflow.purpose !== 'validate');
   let missing: boolean | undefined;
   try {
-    missing = (await dailyPublicationStatus(fetcher, scheduledAt)).ready;
+    const receipt = await readPublishedDay();
+    const today = istDay(scheduledAt);
+    if (receipt && /^\d{4}-\d{2}-\d{2}$/.test(receipt) && receipt <= today)
+      missing = receipt < today;
   } catch (error) {
     console.warn('[cron] static edition marker unavailable', error);
   }
-  if (missing === false) return regular;
+  if (missing === false) {
+    // Keep the post-publication guard's regional recovery on the primary daily
+    // tick. The five existing candidates require only one indexed read.
+    if (time === '04:00') {
+      try {
+        await checkPublishedCandidates();
+      } catch (error) {
+        console.error('[cron] published API candidate check failed', error);
+      }
+    }
+    return regular;
+  }
   // The two-hour material-evidence limit can expire between retries. Refresh
   // the news feed once, without drafting, only for a confirmed missing edition.
   if (time === '05:00') return missing ? [refreshNews, ...regular] : regular;
