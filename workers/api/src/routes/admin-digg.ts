@@ -17,6 +17,7 @@ import {
 } from '../lib/attention-admin';
 import { buildPatterns, matchEntity, type GazetteerEntity } from '../lib/gazetteer';
 import { sha16 } from '../lib/ids';
+import { persistPollHistory, type Observation } from '../lib/digg-poll-history';
 
 export { canonicalAttentionUrl, evidenceSearchTokens, median, positionUpdate };
 
@@ -306,22 +307,7 @@ diggAdminRoute.post('/', async (c) => {
   for (const feed of acceptedFeeds) {
     const retrievedAt = epoch(feed.retrievedAt)!;
     const generatedAt = epoch(feed.generatedAt);
-    clusterStatements.push(
-      c.env.DB.prepare(
-        `INSERT INTO digg_feed_snapshots
-          (id, feed_kind, feed_url, generated_at, retrieved_at, raw_payload_hash, raw_payload)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT DO NOTHING`
-      ).bind(
-        await sha16(`digg-feed:${feed.feedKind}:${retrievedAt}:${feed.rawPayloadHash}`),
-        feed.feedKind,
-        feed.feedUrl,
-        generatedAt,
-        retrievedAt,
-        feed.rawPayloadHash,
-        JSON.stringify(feed.rawPayload)
-      )
-    );
+    const observations: Observation[] = [];
 
     for (const cluster of feed.clusters.filter(validCluster)) {
       const prior = existing.get(cluster.shortId);
@@ -396,30 +382,22 @@ diggAdminRoute.post('/', async (c) => {
           JSON.stringify(cluster.rawPayload)
         )
       );
-      clusterStatements.push(
-        c.env.DB.prepare(
-          `INSERT INTO digg_cluster_snapshots
-            (id, short_id, feed_kind, generated_at, retrieved_at, position, position_delta,
-             peak_position, distinct_account_count, attention_metrics, raw_payload_hash, raw_payload)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT DO NOTHING`
-        ).bind(
-          await sha16(
-            `digg-cluster:${cluster.shortId}:${feed.feedKind}:${retrievedAt}:${cluster.rawPayloadHash}`
-          ),
-          cluster.shortId,
-          feed.feedKind,
-          generatedAt,
-          retrievedAt,
-          cluster.position ?? null,
-          rank.delta,
-          cluster.peakPosition ?? null,
-          Math.max(0, Math.floor(cluster.distinctAccountCount ?? accounts.length)),
-          JSON.stringify(cluster.attentionMetrics ?? {}),
-          cluster.rawPayloadHash,
-          JSON.stringify(cluster.rawPayload)
-        )
-      );
+      observations.push({
+        id: await sha16(
+          `digg-cluster:${cluster.shortId}:${feed.feedKind}:${retrievedAt}:${cluster.rawPayloadHash}`
+        ),
+        short_id: cluster.shortId,
+        position: cluster.position ?? null,
+        position_delta: rank.delta,
+        peak_position: cluster.peakPosition ?? null,
+        distinct_account_count: Math.max(
+          0,
+          Math.floor(cluster.distinctAccountCount ?? accounts.length)
+        ),
+        attention_metrics: JSON.stringify(cluster.attentionMetrics ?? {}),
+        raw_payload_hash: cluster.rawPayloadHash,
+        raw_payload: JSON.stringify(cluster.rawPayload),
+      });
       snapshots++;
       existing.set(cluster.shortId, {
         short_id: cluster.shortId,
@@ -452,6 +430,13 @@ diggAdminRoute.post('/', async (c) => {
         });
       }
     }
+
+    const fallback = await persistPollHistory(
+      c.env.DB,
+      { ...feed, generatedAt, retrievedAt },
+      observations
+    );
+    clusterStatements.push(...fallback);
 
     clusterStatements.push(
       c.env.DB.prepare(

@@ -50,7 +50,9 @@ def payload_hash(value: Any) -> str:
 
 
 def compact_raw_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    raw = _payload_bytes(payload)
+    # Preserve source key order so the API can restore each individual cluster's
+    # original serialized JSON from this one poll. The logical hash stays canonical.
+    raw = json.dumps(payload, separators=(",", ":"), default=str).encode()
     compressed = gzip.compress(raw, compresslevel=6, mtime=0)
     encoded = {
         "format": "high-signal-digg-gzip-v1",
