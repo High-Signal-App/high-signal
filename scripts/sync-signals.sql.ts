@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { normalizeClaimTuple, isContextOnlyEvidenceSource } from '@high-signal/shared';
+import { sourceDocumentTextSql } from '../packages/db/src/source-document-text';
 import { canonicalSourceUrl, escSql as esc, parseFrontmatter } from './sync-signals.lib';
 
 type SignalFront = ReturnType<typeof parseFrontmatter>['front'];
@@ -46,7 +47,8 @@ function buildClaimEvidenceSql(front: SignalFront, claimId: string, now: number)
     ]
       .map(([key, excluded]) => `coalesce(json_extract(${policy},'$.${key}'),'')<>${esc(excluded)}`)
       .join(' AND ');
-    const proofDocumentId = `(SELECT id FROM source_documents WHERE id=${sourceDocumentId} AND lower(ltrim(coalesce(raw_text,''), char(9)||char(10)||char(13)||' ')) NOT LIKE 'techmeme permalink:%' AND lower(source) <> 'techmeme' AND lower(source) NOT LIKE 'techmeme:%' AND ${policyAllowsProof} LIMIT 1)`;
+    const retainedText = sourceDocumentTextSql('source_documents');
+    const proofDocumentId = `(SELECT id FROM source_documents WHERE id=${sourceDocumentId} AND lower(ltrim(coalesce(${retainedText},''), char(9)||char(10)||char(13)||' ')) NOT LIKE 'techmeme permalink:%' AND lower(source) <> 'techmeme' AND lower(source) NOT LIKE 'techmeme:%' AND ${policyAllowsProof} LIMIT 1)`;
     const storedRole = `CASE WHEN ${sourceDocumentId} IS NOT NULL AND ${proofDocumentId} IS NULL THEN 'context' ELSE ${esc(role)} END`;
     const eligibleForVerification =
       !contextOnly &&
