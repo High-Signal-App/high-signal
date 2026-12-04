@@ -1,0 +1,250 @@
+{
+  "fields": {
+    "relationships": [
+      "id",
+      "from_entity_id",
+      "to_entity_id",
+      "type",
+      "evidence_url"
+    ],
+    "signals": [
+      "id",
+      "slug",
+      "signal_type",
+      "primary_entity_id",
+      "direction",
+      "confidence",
+      "evidence_urls",
+      "spillover_entity_ids",
+      "review_status",
+      "supersedes_signal_id",
+      "body_md",
+      "observed_event",
+      "direct_entity_impact",
+      "supply_chain_impact",
+      "business_inference",
+      "inference_strength",
+      "inference_evidence_urls"
+    ],
+    "evidence": [
+      "id",
+      "signal_id",
+      "url",
+      "source_type",
+      "excerpt"
+    ],
+    "claim_records": [
+      "id",
+      "signal_id",
+      "brief_item_id",
+      "agent_eval_response_id",
+      "surface",
+      "assertion",
+      "confidence_band",
+      "review_status",
+      "publish_reason",
+      "parent_claim_id",
+      "claim_entity_id",
+      "claim_event",
+      "claim_amount",
+      "claim_date",
+      "claim_direction",
+      "claim_tuple_key"
+    ],
+    "claim_evidence_links": [
+      "id",
+      "claim_id",
+      "evidence_url",
+      "source_document_id",
+      "role",
+      "notes",
+      "added_by",
+      "originating_evidence_id",
+      "semantic_alignment"
+    ],
+    "claim_timeline_events": [
+      "id",
+      "claim_id",
+      "kind",
+      "payload",
+      "actor"
+    ],
+    "daily_brief_snapshots": [
+      "date",
+      "region",
+      "brief_json",
+      "computed_at"
+    ],
+    "community_digest_snapshots": [
+      "id",
+      "tracked_community_id",
+      "owner_id",
+      "subreddit",
+      "period",
+      "summary_text",
+      "summary",
+      "prompt_used"
+    ],
+    "d2c_niche_snapshots": [
+      "id",
+      "niche_id",
+      "verdict",
+      "confidence",
+      "evidence_json",
+      "freshness_date",
+      "notes"
+    ],
+    "d2c_agent_visibility": [
+      "id",
+      "niche_id",
+      "platform",
+      "model",
+      "prompt_text",
+      "response_text",
+      "recommended_brands",
+      "cited_urls"
+    ],
+    "digg_clusters": [
+      "short_id",
+      "source_id",
+      "canonical_digg_url",
+      "title",
+      "digg_summary",
+      "entry_status",
+      "badges",
+      "source_posts",
+      "source_urls",
+      "contributing_accounts",
+      "primary_entity_id",
+      "source_class",
+      "evidence_tier",
+      "confidence_contribution",
+      "attention_contribution",
+      "external_generated_analysis",
+      "raw_payload_hash",
+      "raw_payload",
+      "verification_status",
+      "verification_reason",
+      "verification_candidate_slug",
+      "verification_error"
+    ],
+    "mts_situations": [
+      "situation_id",
+      "canonical_mts_url",
+      "title",
+      "criticality",
+      "lifecycle",
+      "event_type",
+      "genre",
+      "entities",
+      "topics",
+      "source_references",
+      "attention_metrics",
+      "primary_entity_id",
+      "source_class",
+      "evidence_tier",
+      "confidence_contribution",
+      "attention_contribution",
+      "verification_status",
+      "verification_reason",
+      "verification_candidate_slug",
+      "verification_error",
+      "payload_hash"
+    ],
+    "stock_data_publications": [
+      "publication_id",
+      "snapshot_id",
+      "audience",
+      "as_of",
+      "payload_json"
+    ],
+    "score_runs": [
+      "id",
+      "signal_id",
+      "outcome",
+      "notes"
+    ],
+    "company_universe_companies": [
+      "slug",
+      "name",
+      "description",
+      "category",
+      "investors_json",
+      "source_evidence_json",
+      "generated_at",
+      "status",
+      "domain",
+      "requested_by"
+    ],
+    "company_universe_competitors": [
+      "company_slug",
+      "competitor_slug",
+      "reason",
+      "generated_at"
+    ],
+    "d2c_niches": [
+      "id",
+      "slug",
+      "name",
+      "category",
+      "region",
+      "status"
+    ],
+    "entities": [
+      "id",
+      "ticker",
+      "name",
+      "type",
+      "country",
+      "sector",
+      "metadata"
+    ],
+    "institutional_holders": [
+      "ticker",
+      "filer_cik",
+      "filer_name"
+    ],
+    "insider_transactions": [
+      "ticker",
+      "filing_id",
+      "insider_name",
+      "relationship",
+      "transaction_type"
+    ],
+    "digg_signal_links": [
+      "short_id",
+      "signal_id",
+      "entity_id",
+      "match_basis"
+    ],
+    "mts_signal_links": [
+      "situation_id",
+      "signal_id",
+      "entity_id",
+      "match_basis"
+    ],
+    "stock_data_records": [
+      "kind",
+      "id",
+      "payload_json"
+    ],
+    "market_quotes": [
+      "market_url"
+    ],
+    "company_universe_runs": [
+      "source_inputs_json"
+    ],
+    "feed_sources": [
+      "url",
+      "feed_url"
+    ]
+  },
+  "limits": {
+    "daily_brief_snapshots": 25,
+    "digg_clusters": 220,
+    "mts_situations": 500,
+    "stock_data_publications": 1,
+    "stock_data_records": 40,
+    "company_universe_companies": 600
+  }
+}

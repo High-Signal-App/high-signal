@@ -61,7 +61,7 @@ export function initArchiveLedger(ledger, scope) {
     throw new Error('Ledger belongs to different storage');
 }
 
-async function verifyObject(bucket, key, packedHash, packedBytes, expected) {
+export async function verifyArchiveObject(bucket, key, packedHash, packedBytes, expected) {
   const object = await bucket.get(key);
   if (!object || object.size !== packedBytes || packedBytes > MAX_SEGMENT) {
     throw new Error('Archive object missing or outside its byte bound');
@@ -103,7 +103,7 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
   const key = `v2/segments/${feed}/${hash}.json.gz`;
   // The same bytes can already exist after a crash between R2 and the local commit.
   await bucket.put(key, packed, { onlyIf: { etagDoesNotMatch: '*' } });
-  await verifyObject(bucket, key, hash, packed.length, raw);
+  await verifyArchiveObject(bucket, key, hash, packed.length, raw);
   ledger
     .prepare('INSERT OR IGNORE INTO archive_segments VALUES (?,?,?,?,?)')
     .run(key, hash, packed.length, raw.length, rows.length);
