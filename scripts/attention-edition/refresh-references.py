@@ -41,6 +41,8 @@ def apply_rows(db, kind, rows):
     if kind not in allowed or not rows:
         raise ValueError("Invalid reference table")
     columns = [r[1] for r in db.execute(f"PRAGMA table_info({kind})")]
+    if kind == "source_documents" and "raw_text_event_id" in columns:
+        columns.remove("raw_text_event_id")  # Exported text is self-contained.
     if any(set(r) != set(columns) for r in rows):
         raise ValueError(f"Incompatible reference schema for {kind}")
     update = (
@@ -142,6 +144,7 @@ def collect(db, start, end):
 
 def original_pages(start, end):
     events_cursor = (start, "")
+    documents_relation = None
     while True:
         stamp, source_id = events_cursor
         # The locally observed source links, verifier receipts and drafts come from
@@ -168,8 +171,10 @@ def original_pages(start, end):
         )
         ids = sorted({r["source_document_id"] for r in rows if r["source_document_id"]})
         for batch in pages(ids):
+            if documents_relation is None:
+                documents_relation = seed.document_relation(remote)
             docs = remote(
-                "SELECT * FROM source_documents WHERE id IN ("
+                f"SELECT * FROM {documents_relation} WHERE id IN ("
                 + ",".join(map(seed.literal, batch))
                 + ")"
             )
