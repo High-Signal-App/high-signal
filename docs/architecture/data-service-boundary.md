@@ -342,3 +342,28 @@ edits and removals with the hot database and test rollback across versions.
 Keep object bindings private. Use the existing route to apply its access and
 display rules. Budget stored generations, rebuild operations and uncached reads
 against the account's remaining allowances before moving any production data.
+
+#### Retained-record read-through
+
+`/data/records/:id` first reads the live D1 row. To look up a retired ID, the
+Worker requires both a private object binding (`HISTORICAL_RECORD_OBJECTS`) and
+the SHA-256 of the pinned manifest (`HISTORICAL_RECORD_GENERATION`). The
+opt-in [registry](../../scripts/historical-record-registry.sql) maps each
+permitted ID to a block in that generation. Load block numbers, hashes and
+sizes only from a fully verified manifest. Stage each grant with its original
+document and entity IDs. Unknown IDs consume zero object reads. A permitted
+lookup consumes one GET and verifies the compressed bytes, inflated size and
+requested row before applying the same public proof formatter as a live row.
+A second D1 lookup detects revocation during the fetch. Configured record
+responses bypass the shared cache and use private, no-store.
+
+The registry is created separately from automatic migrations. Its triggers
+revoke a grant on hot event replacement or deletion, and on linked evidence
+or entity-name changes. An operator erasing an already archived event must
+delete its grant. The mover must retire the live row and insert the verified
+grant in the same D1 transaction, after checking the source snapshot is
+current. Changing the pinned digest makes grants to prior versions ineligible.
+The operator must coordinate generation replacement, source corrections and
+cold-only erasure before enabling this path. Keep pinned objects private and
+retain recoverable originals. This reader covers record permalinks; historical
+news pagination and the remaining D1 consumers require separate cutovers.

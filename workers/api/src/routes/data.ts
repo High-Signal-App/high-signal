@@ -10,6 +10,11 @@ import {
   type SourceEventPageRow,
 } from '../lib/source-event-page';
 import { eventsRollupIsReady } from '../lib/events-rollup';
+import {
+  readHistoricalRecord,
+  type HistoricalRecordBindings,
+  type RecordProofRow,
+} from '../lib/historical-record';
 import { newsListInput } from '../lib/news-input';
 import { enrichPublishedSignals, partitionPublishable } from '../lib/signal-quality';
 import sourceCatalog from '../lib/source-catalog.json';
@@ -21,7 +26,7 @@ import {
   type ServerTimingEntry,
 } from '../lib/server-timing';
 
-type Env = { DB: D1Database; BRIEF_CACHE?: KVNamespace };
+type Env = HistoricalRecordBindings & { DB: D1Database; BRIEF_CACHE?: KVNamespace };
 
 export const dataRoute = new Hono<{ Bindings: Env }>();
 
@@ -1194,24 +1199,7 @@ function mismatchedWeatherReceipt(row: {
 dataRoute.get('/records/:id', async (c) => {
   const id = c.req.param('id');
   const database = db(c.env.DB);
-  let row:
-    | {
-        id: string;
-        source: string;
-        url: string;
-        title: string | null;
-        content: string | null;
-        entity: string | null;
-        entityName: string | null;
-        publishedAt: Date;
-        ingestedAt: Date;
-        retainedText: string | null;
-        documentFetchedAt: Date | null;
-        documentHash: string | null;
-        discussionUrl: unknown;
-        canonicalUrl: string | null;
-      }
-    | undefined;
+  let row: RecordProofRow | undefined;
   try {
     [row] = await database
       .select({
@@ -1239,11 +1227,20 @@ dataRoute.get('/records/:id', async (c) => {
       )
       .where(eq(schema.events.id, id))
       .limit(1);
+    if (!row) row = await readHistoricalRecord(c.env, id);
   } catch {
     return c.json({ id, available: false }, 200, { 'Cache-Control': 'private, no-store' });
   }
-  if (!row) return c.json({ error: 'not_found', id }, 404);
-
+  const cacheControl =
+    c.env.HISTORICAL_RECORD_GENERATION && c.env.HISTORICAL_RECORD_OBJECTS
+      ? 'private, no-store'
+      : 'public, max-age=60, s-maxage=300';
+  if (!row)
+    return c.json(
+      { error: 'not_found', id },
+      404,
+      cacheControl === 'private, no-store' ? { 'Cache-Control': cacheControl } : {}
+    );
   const sharedWeatherMismatch = mismatchedWeatherReceipt(row);
   const retainedText = sharedWeatherMismatch ? null : row.retainedText;
   const canonicalUrl = sharedWeatherMismatch ? null : row.canonicalUrl;
@@ -1273,7 +1270,7 @@ dataRoute.get('/records/:id', async (c) => {
       available: true,
     },
     200,
-    { 'Cache-Control': 'public, max-age=60, s-maxage=300' }
+    { 'Cache-Control': cacheControl }
   );
 });
 
