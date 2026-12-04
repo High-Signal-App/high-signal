@@ -60,6 +60,7 @@ import {
 } from '../routes/brief';
 import {
   dailySignalEdition,
+  ensureBriefSnapshotForValidation,
   precomputeBriefSnapshots,
   precomputeUnpublishedBrief,
 } from '../routes/brief/route';
@@ -1000,6 +1001,38 @@ describe('brief precompute', () => {
     all.mockRejectedValueOnce(new Error('D1 timed out'));
     expect((await precomputeUnpublishedBrief(clock))?.globalPublished).toBe(true);
     expect(mocks.insertBriefSnapshot).toHaveBeenCalledTimes(20);
+  });
+
+  it('skips daily recovery when a qualified edition already exists', async () => {
+    const news = await mocks.buildNews();
+    mocks.buildNews.mockClear();
+    mocks.tryGetPrecomputedSnapshot.mockResolvedValue({
+      generatedAt: new Date().toISOString(),
+      region: 'global',
+      news,
+      stocks: [],
+      ideas: [],
+      trends: [],
+    });
+    const regions = ['global', 'north-america', 'europe', 'south-asia', 'east-asia'];
+    const complete = {
+      prepare: () => ({
+        bind: () => ({ all: async () => ({ results: regions.map((region) => ({ region })) }) }),
+      }),
+    };
+    const clock = { DB: complete as unknown as D1Database };
+    await ensureBriefSnapshotForValidation(clock);
+    expect(mocks.tryGetPrecomputedSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.buildNews).not.toHaveBeenCalled();
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+    regions.pop();
+    await ensureBriefSnapshotForValidation(clock);
+    expect(mocks.insertBriefSnapshot).toHaveBeenCalledTimes(5);
+  });
+
+  it('rebuilds a missing edition before validation', async () => {
+    await ensureBriefSnapshotForValidation(env);
+    expect(mocks.insertBriefSnapshot).toHaveBeenCalledTimes(5);
   });
 
   it('stores a news-only edition and scopes stock reads to its exact IST day', async () => {

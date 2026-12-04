@@ -39,15 +39,15 @@ describe('Cloudflare workflow scheduler', () => {
       },
     ]);
     expect(workflowsDueAt(new Date('2026-08-29T02:30:00Z'))).toEqual([
+      { workflow: 'cron-ingest.yml', purpose: 'ingest' },
       { workflow: 'cron-digg.yml', purpose: 'digg' },
       { workflow: 'cron-mts.yml', purpose: 'mts' },
-      { workflow: 'cron-ingest.yml', purpose: 'ingest' },
     ]);
-    expect(workflowsDueAt(new Date('2026-08-29T03:30:00Z'))[2]).toEqual({
+    expect(workflowsDueAt(new Date('2026-08-29T03:30:00Z'))[0]).toEqual({
       workflow: 'cron-publish.yml',
       purpose: 'publish',
     });
-    expect(workflowsDueAt(new Date('2026-08-29T04:00:00Z'))[2]).toEqual({
+    expect(workflowsDueAt(new Date('2026-08-29T04:00:00Z'))[0]).toEqual({
       workflow: 'cron-validate-brief.yml',
       purpose: 'validate',
     });
@@ -115,9 +115,9 @@ describe('Cloudflare workflow scheduler', () => {
     ]);
     expect(fetcher).toHaveBeenCalledTimes(3);
     const calls = fetcher.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[1]?.[0]).toContain('/workflows/cron-mts.yml/dispatches');
-    expect(calls[2]?.[0]).toContain('/workflows/cron-ingest.yml/dispatches');
-    expect(calls[2]?.[1]).toMatchObject({
+    expect(calls[2]?.[0]).toContain('/workflows/cron-mts.yml/dispatches');
+    expect(calls[0]?.[0]).toContain('/workflows/cron-ingest.yml/dispatches');
+    expect(calls[0]?.[1]).toMatchObject({
       method: 'POST',
       body: JSON.stringify({ ref: 'main' }),
     });
