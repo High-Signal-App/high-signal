@@ -301,3 +301,34 @@ provides aggregate audit counts; it does not expose per-request reasons.
 - **Correct a reviewed signal.** Preserve its markdown and stored proof. Add a
   new correction that cites the original and follow the normal review workflow;
   do not delete history or replace the original row.
+
+### Incremental seven-day raw archive
+
+The owner-local capture command prepares private recovery receipts for old
+`events` and `source_documents`. Supply a credential-free Wrangler JSON
+config with explicit remote `DB` and private `RAW_HISTORY` bindings, plus a
+dedicated private SQLite ledger. The ledger pins that database and bucket.
+Run one bounded pass with:
+
+```sh
+node scripts/rolling-raw-archive.mjs --config /private/bindings.json --ledger /private/retention.sqlite
+```
+
+Each feed advances its indexed ingestion/fetch cursor. Records younger than
+seven days on any publication, ingestion, creation or fetch timestamp applicable
+to their table stay deferred. A bounded time-ordered repair sweep picks up late
+inserts and corrections. A corrected record gets a new immutable version. Each
+segment contains SQLite rowids, column names and exact cell values. R2 readback
+must match both compressed SHA-256 and decoded source bytes before the ledger
+commits its receipts and cursor. Retry a failed pass with the same ledger.
+
+Defaults inspect up to 192 rows across both tables per run and allow at most
+six segment uploads and six readbacks, with a combined 16 MiB compressed upload
+budget. Inspect `examined`, `archived`, `segments` and `packedBytes` before
+changing those budgets. A page exceeding 8 MiB must be retried with fewer rows.
+
+This command issues only reads to D1 and has no schedule. A separate retirement
+transaction must recheck the row against the verified receipt, enforce the
+seven-day cutoff, retain current published references and dependent documents,
+and reject concurrent changes to the citation inventory. Review capture backlog
+and account allowances before enabling recurring deletion.
