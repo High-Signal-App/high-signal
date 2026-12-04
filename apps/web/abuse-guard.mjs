@@ -1,3 +1,4 @@
+import { classifyTraffic } from '../../packages/shared/src/traffic.ts';
 import { robotsText } from './src/lib/robots-policy.ts';
 
 const BLOCKED_CLIENT_IPS = new Set([
@@ -11,7 +12,7 @@ const MAX_CLIENTS = 4096;
 
 // Provider categories also include operational monitors and subscribed feed readers.
 const CRAWLER_AGENT =
-  /bot(?:\b|_)|spider|crawler|slurp|bingpreview|facebookexternalhit|meta-externalagent|google-extended|google-inspectiontool|googleother|google-cloudvertexbot|bytespider|lightpanda|anthropic-ai|chatgpt-user|claude-user|perplexity-user/i;
+  /bingpreview|meta-externalagent|google-extended|google-inspectiontool|googleother|google-cloudvertexbot|lightpanda|anthropic-ai|claude-user|perplexity-user/i;
 
 function crawlerResponse(request, url) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
@@ -24,7 +25,15 @@ function crawlerResponse(request, url) {
     });
   }
   const category = request.cf?.verifiedBotCategory;
-  if (!category && !CRAWLER_AGENT.test(request.headers.get('user-agent') ?? '')) return null;
+  if (!category) {
+    const traffic = classifyTraffic(request);
+    if (
+      traffic !== 'verified_bot' &&
+      traffic !== 'declared_bot' &&
+      !CRAWLER_AGENT.test(request.headers.get('user-agent') ?? '')
+    )
+      return null;
+  }
   // The apex static mount handles /daily before this Worker. Fail closed if that route is absent.
   if (
     url.hostname === 'www.highsignal.app' &&

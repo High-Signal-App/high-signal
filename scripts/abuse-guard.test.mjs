@@ -68,6 +68,9 @@ assert.equal(
   'https://highsignal.app/daily/?region=europe'
 );
 assert.equal(guardPublicRequest(bot('/api/admin/publish', 'Googlebot', 'POST')), null);
+const verifiedUnknown = bot('/markets', 'Mozilla/5.0');
+Object.defineProperty(verifiedUnknown, 'cf', { value: { botManagement: { verifiedBot: true } } });
+assert.equal(guardPublicRequest(verifiedUnknown)?.status, 403);
 const feedRequest = bot('/signals/rss', 'RSSBot/1.0');
 Object.defineProperty(feedRequest, 'cf', { value: { verifiedBotCategory: 'Feed Fetcher' } });
 assert.equal(guardPublicRequest(feedRequest), null);
