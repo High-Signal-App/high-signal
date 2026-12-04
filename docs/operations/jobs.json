@@ -390,7 +390,7 @@
       "bounds": {
         "timeoutMinutes": 5,
         "concurrency": 1,
-        "retryMax": 0
+        "retryMax": 2
       },
       "idempotency": {
         "mechanism": "read-only public API validation",
@@ -413,7 +413,7 @@
         "publicEndpoint": "/brief/daily and /data/daily",
         "validator": "scripts/verify-daily-brief.mjs"
       },
-      "acceptedExceptions": []
+      "acceptedExceptions": ["04:30 and 05:30 UTC are bounded recovery slots for a missing edition or unavailable static marker."]
     },
     {
       "id": "cron-backtest",
@@ -638,7 +638,7 @@
       },
       "workflowFile": "workers/api/wrangler.toml [triggers]",
       "runtime": "cloudflare-worker",
-      "command": "precomputeBriefSnapshots + fail-closed dispatchDueWorkflows (workers/api/src/index.ts scheduled handler)",
+      "command": "Dispatch daily stages first. While the static IST edition is missing, reuse or recover its qualified snapshot at 04:00, 04:30 and 05:30 UTC; at 05:00 UTC refresh news once in fetch-only mode.",
       "workingDirectory": "workers/api",
       "bounds": {
         "timeoutMinutes": 0,
@@ -647,13 +647,13 @@
         "cpuMsLimit": 30000
       },
       "idempotency": {
-        "mechanism": "daily_brief_snapshots upsert by (date); workflow_dispatches primary key by workflow + UTC slot",
+        "mechanism": "skip a published static day and reuse a qualified daily snapshot; workflow_dispatches primary key by workflow + UTC slot",
         "watermark": "daily_brief_snapshots.date; workflow_dispatches.slot_at",
         "deduplicationEvidence": "packages/db/migrations/0013_brief_snapshots.sql; packages/db/migrations/0024_workflow_dispatches.sql"
       },
       "freshness": {
         "windowHours": 1,
-        "evidenceSource": "daily_brief_snapshots.updated_at"
+        "evidenceSource": "daily_brief_snapshots.computed_at and /daily/published.json"
       },
       "outputExpectation": {
         "minSnapshots": 0,

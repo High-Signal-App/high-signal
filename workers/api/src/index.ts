@@ -4,8 +4,9 @@ import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
 import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
-import { dispatchDueWorkflows } from './lib/workflow-scheduler';
-import { precomputeBriefSnapshots } from './routes/brief';
+import { dispatchDueWorkflows, workflowsDueAt } from './lib/workflow-scheduler';
+import { ensureBriefSnapshotForValidation } from './routes/brief';
+import { planBriefRecovery } from './lib/brief-recovery';
 import { observeApiRequest } from './app-health';
 
 async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContext) {
@@ -50,31 +51,25 @@ export default {
     return handleApiRequest(request, env, ctx);
   },
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    // Keep the public brief warm and use Cloudflare's reliable half-hour clock
-    // as the control plane for GitHub-hosted ingestion. Dispatching remains
-    // fail-closed until the repository-scoped token is explicitly provisioned.
-    ctx.waitUntil(
-      precomputeBriefSnapshots(env)
-        .then((result) => {
-          if (!result.globalPublished) {
-            console.error('[cron] global brief precompute did not publish', result);
-          }
-        })
-        .catch((err) => console.error('[cron] brief precompute failed:', err))
-    );
+    const scheduledAt = new Date(event.scheduledTime);
     // Keeps `/data/sources` and `/data/sources/:id` off the whole-table
     // aggregate they used to recompute per cache miss. The rebuild is skipped
     // whenever it would produce the identical answer, so a quiet half hour
     // costs two bounded probes rather than a 440k-row scan.
     ctx.waitUntil(
-      refreshEventsSourceRollup(env, db(env.DB), new Date(event.scheduledTime))
+      refreshEventsSourceRollup(env, db(env.DB), scheduledAt)
         .then((result) => {
           if (result.rebuilt) console.log('[cron] events rollup rebuilt', result);
         })
         .catch((err) => console.error('[cron] events rollup refresh failed:', err))
     );
+    const due = workflowsDueAt(scheduledAt);
+    const workflows = env.GITHUB_WORKFLOW_TOKEN
+      ? planBriefRecovery(scheduledAt, due, () => ensureBriefSnapshotForValidation(env))
+      : Promise.resolve(due);
     ctx.waitUntil(
-      dispatchDueWorkflows(env, new Date(event.scheduledTime))
+      workflows
+        .then((workflows) => dispatchDueWorkflows(env, scheduledAt, { workflows }))
         .then((results) => {
           for (const result of results) {
             if (result.status === 'failed')
