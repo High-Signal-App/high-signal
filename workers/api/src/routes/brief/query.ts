@@ -28,6 +28,7 @@ import {
   type SignalFamily,
 } from '@high-signal/shared';
 import { db, schema } from '../../db';
+import { BriefArchiveUnavailable, resolveBriefJson } from '../../lib/brief-history-archive';
 import {
   d1QueryChunks,
   serializeClaimEvidenceLink,
@@ -953,8 +954,11 @@ export async function tryGetPrecomputedSnapshot(
       )
       .limit(1);
     if (rows.length === 0) return null;
-    return JSON.parse(rows[0].briefJson) as BriefSnapshot;
-  } catch {
+    return JSON.parse(
+      await resolveBriefJson(database, rows[0].briefJson, date, region)
+    ) as BriefSnapshot;
+  } catch (error) {
+    if (error instanceof BriefArchiveUnavailable) throw error;
     // Table might not exist yet (pre-migration) — silently fall back.
     return null;
   }
