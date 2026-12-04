@@ -41,12 +41,17 @@ test('a JS reader can locate tied binary IDs across different UTF-8 buckets', (t
     assert.equal(raw.length, decodedSize);
     return JSON.parse(raw);
   }
-  assert.deepEqual(read('all/0.gz').map((r) => r[1]), ['😀', '界', 'é', 'ascii']);
+  assert.deepEqual(
+    read('all/0.gz').map((r) => r[1]),
+    ['😀', '界', 'é', 'ascii']
+  );
   for (const id of ['ascii', 'é', '界', '😀']) {
     const bytes = Buffer.from(id);
     const ranges = read(`detail/dir/${bytes[0]}.gz`);
-    const matching = ranges.filter(([first, last]) =>
-      Buffer.compare(Buffer.from(first), bytes) <= 0 && Buffer.compare(bytes, Buffer.from(last)) <= 0
+    const matching = ranges.filter(
+      ([first, last]) =>
+        Buffer.compare(Buffer.from(first), bytes) <= 0 &&
+        Buffer.compare(bytes, Buffer.from(last)) <= 0
     );
     assert.equal(matching.length, 1);
     const rows = read(`detail/${matching[0][2]}.gz`).filter((row) => row[0] === id);
