@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { diggAdminRoute } from '../workers/api/src/routes/admin-digg';
 import { mtsAdminRoute } from '../workers/api/src/routes/admin-mts';
+import { replayVerifications } from './attention-edition/replay-verifications';
 import { localAttentionBinding } from './local-attention-db';
 
 type Observation = {
@@ -102,6 +103,7 @@ async function main() {
       database: { type: 'string' },
       input: { type: 'string' },
       until: { type: 'string' },
+      'verification-db': { type: 'string' },
       comparison: { type: 'boolean', default: false },
     },
   });
@@ -111,7 +113,17 @@ async function main() {
     );
   const cutoff = Date.parse(values.until);
   if (!Number.isFinite(cutoff)) throw new Error('Invalid cutoff');
+  const verificationPath = values['verification-db'];
+  if (verificationPath && !values.comparison)
+    throw new Error('Verification replay requires a comparison-only database');
+  if (verificationPath) {
+    const source = statSync(verificationPath);
+    const target = statSync(values.database);
+    if (source.dev === target.dev && source.ino === target.ino)
+      throw new Error('Source journal and comparison database must be distinct');
+  }
   const database = new DatabaseSync(values.database);
+  let verification: DatabaseSync | undefined;
   try {
     database.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000');
     database.function('unixepoch', () => Math.floor(Date.now() / 1000));
@@ -131,6 +143,12 @@ async function main() {
     const ahead = database.prepare('SELECT MAX(slot) AS slot FROM local_attention_slots').get();
     if (ahead?.slot != null && Number(ahead.slot) * 1000 >= cutoff)
       throw new Error('Projection extends past edition cutoff');
+    verification = verificationPath ? new DatabaseSync(verificationPath, { readOnly: true }) : undefined;
+    const applyVerifications = verification ? replayVerifications(verification, database) : undefined;
+    const compareSlot = async (rows: Observation[]) => {
+      if (applyVerifications) await applyVerifications(Math.min(...rows.map((row) => Date.parse(row.retrievedAt))));
+      await applySlot(database, rows, values.comparison ?? false);
+    };
     let group: Observation[] = [];
     for await (const line of createInterface({
       input: createReadStream(values.input),
@@ -140,12 +158,13 @@ async function main() {
       if (Date.parse(item.retrievedAt) >= cutoff)
         throw new Error('Export contains a later observation than the edition cutoff');
       if (group.length && group[0].slot !== item.slot) {
-        await applySlot(database, group, values.comparison ?? false);
+        await compareSlot(group);
         group = [];
       }
       group.push(item);
     }
-    if (group.length) await applySlot(database, group, values.comparison ?? false);
+    if (group.length) await compareSlot(group);
+    if (applyVerifications) await applyVerifications(cutoff);
     console.log(
       JSON.stringify(
         database
@@ -154,6 +173,7 @@ async function main() {
       )
     );
   } finally {
+    verification?.close();
     database.close();
   }
 }

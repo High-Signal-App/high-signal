@@ -24,6 +24,8 @@ async function main() {
       slot: { type: 'string' },
       'local-ai-url': { type: 'string' },
       model: { type: 'string' },
+      provider: { type: 'string' },
+      'source-id': { type: 'string' },
     },
   });
   if (
@@ -42,6 +44,7 @@ async function main() {
     throw new Error('Expected a UTC half-hour slot');
   const database = new DatabaseSync(values.database);
   database.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;
+    CREATE TABLE IF NOT EXISTS local_attention_journal(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,recorded_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS local_attention_outbox(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,digest TEXT UNIQUE NOT NULL);
     CREATE TABLE IF NOT EXISTS local_attention_verifications(slot INTEGER NOT NULL,provider TEXT NOT NULL,source_id TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(slot,provider,source_id));`);
   if (!database.prepare('SELECT 1 FROM local_attention_slots WHERE slot=?').get(slot))
@@ -69,6 +72,7 @@ async function main() {
         chunks.push(chunk);
       }
       const body = Buffer.concat(chunks).toString();
+      database.exec('BEGIN IMMEDIATE');
       const response = await adminRoute.request(
         path,
         {
@@ -86,10 +90,21 @@ async function main() {
           )
           .run(slot, path, body, digest);
       }
+      if (response.ok) {
+        if (path === '/events' || path === '/sync' || path.endsWith('/verification-results')) {
+          database
+            .prepare(
+              'INSERT INTO local_attention_journal(slot,path,body,recorded_at) VALUES(?,?,?,?)'
+            )
+            .run(slot, path, body, Date.now());
+        }
+        database.exec('COMMIT');
+      } else database.exec('ROLLBACK');
       out
         .writeHead(response.status, { 'Content-Type': 'application/json' })
         .end(await response.text());
     } catch {
+      if (database.isTransaction) database.exec('ROLLBACK');
       out.writeHead(500).end('{"error":"local_verification_delivery_failed"}');
     }
   });
@@ -100,13 +115,18 @@ async function main() {
   try {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No loopback listener');
+    if (Boolean(values.provider) !== Boolean(values['source-id']))
+      throw new Error('A targeted trial needs provider and source-id');
+    let found = false;
     for (const provider of ['digg', 'mts']) {
+      if (values.provider && values.provider !== provider) continue;
       const rows = database
         .prepare(`SELECT r.source_id,r.request FROM local_attention_requests r
         LEFT JOIN local_attention_verifications v USING(slot,provider,source_id)
-        WHERE r.slot=? AND r.provider=? AND v.source_id IS NULL ORDER BY r.rowid`)
-        .all(slot, provider);
+        WHERE r.slot=? AND r.provider=? AND (? IS NULL OR r.source_id=?) AND v.source_id IS NULL ORDER BY r.rowid`)
+        .all(slot, provider, values['source-id'] ?? null, values['source-id'] ?? null);
       if (!rows.length) continue;
+      found = true;
       const child = spawn(values.python, ['-m', 'high_signal_ingest.attention_local_verify'], {
         env: {
           PATH: process.env.PATH,
@@ -149,6 +169,7 @@ async function main() {
         throw error;
       }
     }
+    if (values.provider && !found) throw new Error('Target was absent or already verified');
   } finally {
     server.close();
     database.close();

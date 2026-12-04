@@ -306,30 +306,19 @@ def replay(args, seed, cutoff, scratch, seq):
     start = dt.datetime.fromtimestamp((int(last) // 1800 + 1) * 1800, UTC)
     projection = scratch / f"projected-{seq}.sqlite"
     shutil.copyfile(seed_path, projection)
-    if start >= cutoff:
-        if seed_path == seed[1]:
-            raise ValueError("No local observations between bootstrap and edition")
-        return str(projection)
     events = scratch / f"observations-{seq}.jsonl"
-    env = {**os.environ, "PYTHONPATH": str(args.code / "python/ingest/src")}
-    cmd = [
-        str(args.python),
-        "-m",
-        "high_signal_ingest.attention_local",
-        "export",
-        "--db",
-        str(args.db),
-        "--start",
-        start.isoformat(),
-        "--end",
-        cutoff.isoformat(),
-    ]
     with events.open("w") as out:
-        subprocess.run(cmd, stdout=out, env=env, check=True, timeout=1800)
-    if events.stat().st_size == 0:
-        if seed_path != seed[1]:
-            return str(projection)
-        raise ValueError("Local SQLite contains no observations for this edition")
+        if start < cutoff:
+            env = {**os.environ, "PYTHONPATH": str(args.code / "python/ingest/src")}
+            subprocess.run(
+                [
+                    str(args.python), "-m", "high_signal_ingest.attention_local", "export",
+                    "--db", str(args.db), "--start", start.isoformat(), "--end", cutoff.isoformat(),
+                ],
+                stdout=out, env=env, check=True, timeout=1800,
+            )
+    if events.stat().st_size == 0 and seed_path == seed[1]:
+        raise ValueError("Local SQLite contains no observations between bootstrap and this edition")
     replay_program = Path(__file__).with_name("replay-local-attention.mjs")
     cmd = [
         args.node,
@@ -342,6 +331,13 @@ def replay(args, seed, cutoff, scratch, seq):
         "--until",
         cutoff.isoformat(),
     ]
+    # An original can be verified between two half-hour feed observations.
+    # Replay that interval even when the preceding feed checkpoint is current.
+    journal = getattr(args, "verification_db", None)
+    if journal is not None:
+        if not journal.is_file():
+            raise ValueError("The local verification journal has not been initialized")
+        cmd.extend(["--verification-db", str(journal)])
     result = subprocess.run(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=1800
     )
@@ -529,6 +525,7 @@ def main():
     parser.add_argument("--db", type=Path, default=root / "attention.sqlite3")
     parser.add_argument("--python", type=Path, default=root / "runtime/bin/python")
     parser.add_argument("--code", type=Path, default=root / "code")
+    parser.add_argument("--verification-db", type=Path, default=root / "projection.sqlite")
     parser.add_argument("--seed", type=Path)
     parser.add_argument("--candidates", type=Path, default=root / "candidates")
     parser.add_argument("--node", default=shutil.which("node") or "node")

@@ -53,6 +53,24 @@ class PublicSourceTransport(httpx.BaseTransport):
             transport.close()
 
 
+class ReceiptTransport(httpx.HTTPTransport):
+    def __init__(self, path, token):
+        super().__init__(trust_env=False)
+        self.path = path
+        self.authorization = f"Bearer {token}"
+
+    def handle_request(self, request):
+        if (
+            request.method != "POST"
+            or request.url.path != self.path
+            or request.headers.get("Authorization") != self.authorization
+        ):
+            raise httpx.RequestError(
+                "Untrusted source attempted a loopback request", request=request
+            )
+        return super().handle_request(request)
+
+
 def main():
     api = os.environ["API_BASE"]
     ai = os.environ["AI_BASE_URL"]
@@ -65,7 +83,11 @@ def main():
     # Only the exact process-owned loopback API mount can receive result receipts.
     with httpx.Client(
         transport=PublicSourceTransport(),
-        mounts={api: httpx.HTTPTransport(trust_env=False)},
+        mounts={
+            api: ReceiptTransport(
+                f"/admin/{provider}/verification-results", os.environ["ADMIN_TOKEN"]
+            )
+        },
         timeout=30,
         follow_redirects=True,
         trust_env=False,

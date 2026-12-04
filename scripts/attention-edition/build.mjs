@@ -57,6 +57,11 @@ await build({
   entryPoints: [resolve(repo, 'scripts/replay-local-attention.ts')],
   outfile: resolve(destination, 'replay-local-attention.mjs'),
 });
+await build({
+  ...options,
+  entryPoints: [resolve(repo, 'scripts/verify-local-attention.ts')],
+  outfile: resolve(destination, 'verify-local-attention.mjs'),
+});
 await copyFile(
   resolve(repo, 'apps/reader/scripts/edition-checksums.mjs'),
   resolve(destination, 'edition-checksums.mjs')
