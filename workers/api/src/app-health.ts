@@ -1,4 +1,4 @@
-import { createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
+import { createRouteFailureSampler, createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
 import { createAppHealthClient, type AppHealthClient } from '@saas-maker/app-health';
 import { createTrafficSummary } from '@high-signal/shared';
 import { takeObservedStages } from './lib/server-timing';
@@ -6,6 +6,7 @@ import { observationContext } from '@high-signal/shared/observation-context.mjs'
 
 const DEFAULT_ENDPOINT = 'https://ingest.sassmaker.com/v1/ingest';
 const summarizeTraffic = createTrafficSummary();
+const shouldReportFailure = createRouteFailureSampler();
 
 export type AppHealthEnv = {
   APP_HEALTH_INGEST_KEY?: string;
@@ -183,7 +184,9 @@ export function observeApiRequest(
 ): void {
   const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
   const endpointTelemetry = env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
-  if (!diagnostics && !endpointTelemetry) return;
+  const status = response?.status ?? 500;
+  const failed = status >= 500 && !response?.headers.has('x-high-signal-guard');
+  if (!diagnostics && !endpointTelemetry && !failed) return;
   const summary = diagnostics ? summarizeTraffic(request) : null;
   const route = normalizeApiRoute(new URL(request.url).pathname);
   const endpoint = endpointTelemetry ? route : null;
@@ -199,9 +202,12 @@ export function observeApiRequest(
         env.APP_HEALTH_RELEASE
       )
     : null;
-  if (!endpoint && !summary && !stages) return;
+  const failure = failed && env?.APP_HEALTH_INGEST_KEY?.trim() && shouldReportFailure(route);
+  if (!endpoint && !summary && !stages && !failure) return;
   const client = clientFor(env);
   if (!client) return;
+  if (failure && route)
+    client.log('request.failed', { level: 'error', props: { route: `/api${route}`, status } });
   if (endpoint) {
     client.record({
       method: request.method,
