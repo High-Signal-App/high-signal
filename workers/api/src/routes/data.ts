@@ -3,6 +3,7 @@ import { and, desc, eq, gte, inArray, like, lt, or, type SQL, sql } from 'drizzl
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { briefDiscussionUrl, canonicalSourceUrl, istDay, istDayRange } from '@high-signal/shared';
 import { db, type DB, schema } from '../db';
+import { BriefArchiveUnavailable } from '../lib/brief-history-archive';
 import { encodeKeysetCursor, decodeKeysetCursor, type KeysetCursor } from '../lib/cursor';
 import {
   sourceKeyPagePlan,
@@ -511,7 +512,12 @@ dataRoute.get('/daily', async (c) => {
   const slugs = new Map(signals.map((signal) => [signal.id, signal.slug]));
   const evidenceEvents = dailyEvidenceEvents(evidenceRows, slugs);
   const isToday = date === istDay();
-  const archivedBrief = isToday ? null : await tryGetPrecomputedSnapshot(database, date, 'global');
+  const archivedBrief = isToday
+    ? null
+    : await tryGetPrecomputedSnapshot(database, date, 'global').catch((error: unknown) => {
+        if (error instanceof BriefArchiveUnavailable) return null;
+        throw error;
+      });
   const attention = isToday
     ? await buildDiggAttention(database)
     : {
