@@ -5,7 +5,7 @@ import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mc
 import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
 import { dispatchDueWorkflows } from './lib/workflow-scheduler';
-import { precomputeBriefSnapshots } from './routes/brief';
+import { precomputeUnpublishedBrief } from './routes/brief';
 import { observeApiRequest } from './app-health';
 
 async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContext) {
@@ -54,9 +54,9 @@ export default {
     // as the control plane for GitHub-hosted ingestion. Dispatching remains
     // fail-closed until the repository-scoped token is explicitly provisioned.
     ctx.waitUntil(
-      precomputeBriefSnapshots(env)
+      precomputeUnpublishedBrief(env)
         .then((result) => {
-          if (!result.globalPublished) {
+          if (result && !result.globalPublished) {
             console.error('[cron] global brief precompute did not publish', result);
           }
         })

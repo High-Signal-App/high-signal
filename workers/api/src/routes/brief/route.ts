@@ -567,6 +567,31 @@ async function precomputeBriefRegion(
   }
 }
 
+/** Cron can leave all five indexed API candidates alone after their static edition is live. */
+export async function precomputeUnpublishedBrief(env: {
+  DB: D1Database;
+  BRIEF_CACHE?: KVNamespace;
+}) {
+  if (env.BRIEF_CACHE) {
+    const today = istDay();
+    try {
+      if ((await env.BRIEF_CACHE.get('brief:verified-static-day:v1')) === today) {
+        const placeholders = PRECOMPUTED_REGIONS.map(() => '?').join(',');
+        const { results } = await env.DB.prepare(
+          `SELECT region FROM daily_brief_snapshots WHERE date=? AND region IN (${placeholders})`
+        )
+          .bind(today, ...PRECOMPUTED_REGIONS)
+          .all<{ region: Region }>();
+        const present = new Set(results.map((row) => row.region));
+        if (PRECOMPUTED_REGIONS.every((region) => present.has(region))) return null;
+      }
+    } catch (error) {
+      console.warn('[cron] unable to confirm published Brief candidates', error);
+    }
+  }
+  return precomputeBriefSnapshots(env);
+}
+
 export async function precomputeBriefSnapshots(env: {
   DB: D1Database;
   BRIEF_CACHE?: KVNamespace;
