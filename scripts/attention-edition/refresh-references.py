@@ -76,6 +76,19 @@ def published_signal_pages(new):
                 yield "evidence", found
 
 
+def retired_signals(previous):
+    for batch in pages(sorted(previous)):
+        where = "(" + ",".join(map(seed.literal, batch)) + ")"
+        statuses = remote("SELECT id,review_status FROM signals WHERE id IN " + where)
+        if len(statuses) != len(batch) or any(
+            r["review_status"] == "published" for r in statuses
+        ):
+            raise ValueError(
+                "Public source removed or changed during capture; reconciliation needed"
+            )
+        yield "review_status", statuses
+
+
 def collect(db, start, end):
     for table in ("entities", "signals"):
         previous = (
@@ -123,18 +136,7 @@ def collect(db, start, end):
             new = [key for key in ids if key not in previous]
             previous.difference_update(ids)
             yield from published_signal_pages(new)
-        for batch in pages(sorted(previous)):
-            where = "(" + ",".join(map(seed.literal, batch)) + ")"
-            statuses = remote(
-                "SELECT id,review_status FROM signals WHERE id IN " + where
-            )
-            if len(statuses) != len(batch) or any(
-                r["review_status"] == "published" for r in statuses
-            ):
-                raise ValueError(
-                    "Public source removed or changed during capture; reconciliation needed"
-                )
-            yield "review_status", statuses
+        yield from retired_signals(previous)
     yield from original_pages(start, end)
 
 
