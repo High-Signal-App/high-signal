@@ -1,6 +1,9 @@
 import { createAppHealthClient } from '@saas-maker/app-health';
 import { createTrafficSummary } from '@high-signal/shared';
-import { createRouteFailureSampler, createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
+import {
+  createRouteFailureSampler,
+  createWorkerHealthBuffer,
+} from '@high-signal/shared/worker-health-buffer.mjs';
 import { publicRouteDescriptor } from './public-route-registry.mjs';
 import { cacheSummaryProps } from './cache-summary.mjs';
 
@@ -53,8 +56,7 @@ export function observeWebRequest(request, response, startedAt, env, ctx, cacheS
       requestTimeoutMs: 1000,
       disableTimer: true,
     });
-    if (failure)
-      client.log('request.failed', { level: 'error', props: { route, status } });
+    if (failure) client.log('request.failed', { level: 'error', props: { route, status } });
     if (endpointTelemetry && route)
       client.record({
         method: request.method,

@@ -1,4 +1,7 @@
-import { createRouteFailureSampler, createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
+import {
+  createRouteFailureSampler,
+  createWorkerHealthBuffer,
+} from '@high-signal/shared/worker-health-buffer.mjs';
 import { createAppHealthClient, type AppHealthClient } from '@saas-maker/app-health';
 import { createTrafficSummary } from '@high-signal/shared';
 import { takeObservedStages } from './lib/server-timing';
