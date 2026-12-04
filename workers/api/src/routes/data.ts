@@ -134,6 +134,7 @@ function sourceMatch(id: string, column: SQLiteColumn | SQL = schema.events.sour
  * 257 distinct-name steps and use the global maximum if the budget fills.
  */
 function gdeltPublicationCeiling() {
+  const matchesName = sourceMatch('gdelt', sql`names.source`);
   return sql<number>`(
     WITH RECURSIVE initials(lo, hi) AS (VALUES ('G', 'H'), ('g', 'h')),
     names(source, hi) AS (
@@ -143,7 +144,7 @@ function gdeltPublicationCeiling() {
       FROM names WHERE source IS NOT NULL LIMIT 257
     )
     SELECT CASE WHEN count(*) = 257 THEN (SELECT max(published_at) FROM events)
-      ELSE max(CASE WHEN ${sourceMatch('gdelt', sql`names.source`)}
+      ELSE max(CASE WHEN ${matchesName}
         THEN (SELECT max(e.published_at) FROM events e WHERE e.source = names.source) END)
     END FROM names
   )`;
