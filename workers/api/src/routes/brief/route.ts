@@ -597,6 +597,17 @@ export async function precomputeBriefSnapshots(env: {
   };
 }
 
+/** Preserve a daily recovery path without rebuilding the edition on every clock tick. */
+export async function ensureBriefSnapshotForValidation(env: {
+  DB: D1Database;
+  BRIEF_CACHE?: KVNamespace;
+}): Promise<void> {
+  const current = await tryGetPrecomputedSnapshot(db(env.DB), istDay(), 'global');
+  if (current && buildDailyBriefReceipt(current).publishable) return;
+  const result = await precomputeBriefSnapshots(env);
+  if (!result.globalPublished) throw new Error('global Brief recovery did not publish');
+}
+
 /**
  * GET /brief/dates — list all dates that have at least one precomputed
  * brief snapshot. Used by the archive index page to render the list of

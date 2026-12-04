@@ -5,6 +5,7 @@ import { nseScheduledSession } from './nse-scheduled-session.mjs';
 
 const backtestWorkflow = await readFile('.github/workflows/cron-backtest.yml', 'utf8');
 const publishWorkflow = await readFile('.github/workflows/cron-publish.yml', 'utf8');
+const apiWorker = await readFile('workers/api/src/index.ts', 'utf8');
 const backtestScript = await readFile('scripts/backtest-convergence-labels.py', 'utf8');
 
 for (const [name, workflow] of [['backtest', backtestWorkflow]]) {
@@ -24,6 +25,9 @@ assert.ok(backtestScript.includes('/admin/scheduled-data/backtest'));
 assert.ok(!backtestScript.includes('wrangler'));
 assert.ok(publishWorkflow.includes('node scripts/precompute-daily-brief.mjs'));
 assert.ok(publishWorkflow.includes('node scripts/verify-daily-brief.mjs'));
+assert.doesNotMatch(apiWorker, /precomputeBriefSnapshots/u);
+assert.match(apiWorker, /workflow\.purpose === 'validate'/u);
+assert.match(apiWorker, /await ensureBriefSnapshotForValidation/u);
 
 const equitiesWorkflow = await readFile('.github/workflows/cron-equities.yml', 'utf8');
 const nseJob = equitiesWorkflow.split('  nse:')[1]?.split('  equities:')[0];

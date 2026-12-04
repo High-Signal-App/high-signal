@@ -102,8 +102,36 @@ describe('public API edge cache', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe(publicApiCachePolicy.public);
     await expect(response.text()).resolves.toBe('');
-    expect(cache.match).not.toHaveBeenCalled();
+    expect(cache.match).toHaveBeenCalledTimes(1);
     expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it('shares convergence cache entries across equivalent query variants and HEAD', async () => {
+    const cache = memoryCache();
+    const next = vi.fn(async () => Response.json({ rows: [] }));
+    const url = 'https://api.highsignal.app/convergence';
+    const first = await handlePublicApiCache(new Request(url), next, { cache });
+    const repeat = await handlePublicApiCache(
+      new Request(`${url}?utm_source=crawler&limit=50&hours=24.0&min_sources=3`),
+      next,
+      { cache }
+    );
+    const head = await handlePublicApiCache(
+      new Request(`${url}?tracking=another`, { method: 'HEAD' }),
+      next,
+      { cache }
+    );
+    expect(first.headers.get('x-edge-cache')).toBe('API-MISS');
+    expect(repeat.headers.get('x-edge-cache')).toBe('API-HIT');
+    expect(head.headers.get('x-edge-cache')).toBe('API-HIT');
+    await expect(head.text()).resolves.toBe('');
+    expect(next).toHaveBeenCalledTimes(1);
+
+    const differentWindow = await handlePublicApiCache(new Request(`${url}?hours=48`), next, {
+      cache,
+    });
+    expect(differentWindow.headers.get('x-edge-cache')).toBe('API-MISS');
+    expect(next).toHaveBeenCalledTimes(2);
   });
 
   it('serves a repeated anonymous GET without calling the route again', async () => {

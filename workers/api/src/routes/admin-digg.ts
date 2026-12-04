@@ -301,7 +301,6 @@ diggAdminRoute.post('/', async (c) => {
       reasons: string[];
     }
   >();
-  let snapshots = 0;
 
   for (const feed of acceptedFeeds) {
     const retrievedAt = epoch(feed.retrievedAt)!;
@@ -310,7 +309,16 @@ diggAdminRoute.post('/', async (c) => {
       c.env.DB.prepare(
         `INSERT INTO digg_feed_snapshots
           (id, feed_kind, feed_url, generated_at, retrieved_at, raw_payload_hash, raw_payload)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+         WHERE NOT EXISTS (
+           SELECT 1 FROM (
+             SELECT generated_at, raw_payload_hash, raw_payload FROM digg_feed_snapshots
+             WHERE feed_kind = ?2 AND retrieved_at <= ?5
+             ORDER BY retrieved_at DESC LIMIT 1
+           ) AS previous
+           WHERE previous.generated_at IS ?4
+             AND previous.raw_payload_hash = ?6 AND previous.raw_payload = ?7
+         )
          ON CONFLICT DO NOTHING`
       ).bind(
         await sha16(`digg-feed:${feed.feedKind}:${retrievedAt}:${feed.rawPayloadHash}`),
@@ -396,31 +404,6 @@ diggAdminRoute.post('/', async (c) => {
           JSON.stringify(cluster.rawPayload)
         )
       );
-      clusterStatements.push(
-        c.env.DB.prepare(
-          `INSERT INTO digg_cluster_snapshots
-            (id, short_id, feed_kind, generated_at, retrieved_at, position, position_delta,
-             peak_position, distinct_account_count, attention_metrics, raw_payload_hash, raw_payload)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT DO NOTHING`
-        ).bind(
-          await sha16(
-            `digg-cluster:${cluster.shortId}:${feed.feedKind}:${retrievedAt}:${cluster.rawPayloadHash}`
-          ),
-          cluster.shortId,
-          feed.feedKind,
-          generatedAt,
-          retrievedAt,
-          cluster.position ?? null,
-          rank.delta,
-          cluster.peakPosition ?? null,
-          Math.max(0, Math.floor(cluster.distinctAccountCount ?? accounts.length)),
-          JSON.stringify(cluster.attentionMetrics ?? {}),
-          cluster.rawPayloadHash,
-          JSON.stringify(cluster.rawPayload)
-        )
-      );
-      snapshots++;
       existing.set(cluster.shortId, {
         short_id: cluster.shortId,
         first_seen_at: Number.isFinite(firstSeenAt) ? firstSeenAt : retrievedAt,
@@ -491,7 +474,8 @@ diggAdminRoute.post('/', async (c) => {
   return c.json({
     feeds: acceptedFeeds.length,
     clusters: normalizedByShortId.size,
-    snapshots,
+    // Full feed captures preserve the historical cluster source payload.
+    snapshots: 0,
     signalLinks: links,
     verificationRequests,
     classification: {
@@ -565,7 +549,10 @@ async function pendingVerificationRequests(d1: D1Database) {
               verification_attempts, verification_requested_at,
               verification_started_at, retrieved_at, position, position_delta,
               distinct_account_count,
-              (SELECT COALESCE(MAX(retrieved_at), 0) FROM digg_feed_snapshots)
+              MAX(
+                (SELECT COALESCE(MAX(last_retrieved_at), 0) FROM digg_feed_state),
+                (SELECT COALESCE(MAX(retrieved_at), 0) FROM digg_feed_snapshots)
+              )
                 AS latest_retrieved_at
        FROM digg_clusters
        WHERE ${ATTENTION_VERIFICATION_ELIGIBILITY_SQL}

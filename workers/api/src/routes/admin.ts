@@ -4,6 +4,11 @@
  * Modal scorer POSTs forward-return rows to /admin/scores.
  * CI / local sync-signals.ts POSTs frontmatter+body to /admin/sync to keep D1 in step with the git-versioned signals/ tree.
  */
+import {
+  changeSourceTextStorage,
+  SOURCE_TEXT_BATCH_SIZE,
+  sourceDocumentText,
+} from '../lib/source-document-text';
 import { Hono } from 'hono';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
@@ -83,6 +88,32 @@ adminRoute.route('/feed-sources', feedSourcesAdminRoute);
 adminRoute.route('/communities/research', communityReportingAdminRoute);
 adminRoute.route('/stock-data', stockDataAdminRoute);
 
+adminRoute.get('/source-text-storage', async (c) => {
+  const through = await c.env.DB.prepare(
+    'SELECT COALESCE(MAX(rowid), 0) AS through FROM source_documents'
+  ).first<number>('through');
+  return c.json({ through, batchSize: SOURCE_TEXT_BATCH_SIZE });
+});
+
+adminRoute.post('/source-text-storage', async (c) => {
+  const body = await c.req
+    .json<{ action?: unknown; after?: unknown; through?: unknown }>()
+    .catch(() => null);
+  if (!body) return c.json({ error: 'invalid_source_text_range' }, 400);
+  const { action, after, through } = body;
+  if (
+    (action !== 'compact' && action !== 'rehydrate') ||
+    typeof after !== 'number' ||
+    !Number.isSafeInteger(after) ||
+    after < 0 ||
+    typeof through !== 'number' ||
+    !Number.isSafeInteger(through) ||
+    through <= after ||
+    through - after > SOURCE_TEXT_BATCH_SIZE
+  )
+    return c.json({ error: 'invalid_source_text_range' }, 400);
+  return c.json(await changeSourceTextStorage(c.env.DB, action, after, through));
+});
 /** Read-only, bounded corpus lookup for issuer-announcement verification. */
 adminRoute.post('/evidence/related', async (c) => {
   const body = await c.req.json<{ title?: unknown }>().catch(() => null);
@@ -463,30 +494,17 @@ adminRoute.post('/events', async (c) => {
     const sourceDocument = normalizeSourceDocument(e);
     const sourceDocumentId = await sha16(`source-document:${sourceDocument.documentKey}`);
     const parsedFields = JSON.stringify(sourceDocument.parsedFields);
-    const sourceDocumentUpdate = {
-      canonicalUrl: sourceDocument.canonicalUrl,
-      ...(sourceDocument.explicit
-        ? {
-            fetchedAt: sourceDocument.fetchedAt,
-            publishedAt: sourceDocument.publishedAt,
-            rawHash: sourceDocument.rawHash,
-            rawText: sourceDocument.rawText,
-            rawJson: sourceDocument.rawJson,
-            // An article refresh can omit its earlier discovery discussion.
-            // Retain only those context fields, never stale evidence metadata.
-            parsedFields: sql`case
-              when json_valid(${schema.sourceDocuments.parsedFields})
-                and ${schema.sourceDocuments.canonicalUrl} = ${sourceDocument.canonicalUrl}
-              then case when json_type(${parsedFields}) = 'object' then
-                json_patch(json_patch('{}', json_object(
-                  'discussionUrl', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl'),
-                  'discussionUrls', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrls')
-                )), ${parsedFields})
-              else ${parsedFields} end
-              else ${parsedFields} end`,
-          }
-        : {}),
-    };
+    // Carry forward discovery context when a refresh omits it.
+    let parsedFieldsUpdate = sql`case
+      when json_valid(${schema.sourceDocuments.parsedFields})
+        and ${schema.sourceDocuments.canonicalUrl} = ${sourceDocument.canonicalUrl}
+      then case when json_type(${parsedFields}) = 'object' then
+        json_patch(json_patch('{}', json_object(
+          'discussionUrl', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl'),
+          'discussionUrls', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrls')
+        )), ${parsedFields})
+      else ${parsedFields} end
+      else ${parsedFields} end`;
     try {
       const legacyUrls = cftcReceiptRepairUrls(e);
       if (e.source === 'us-gov-api:cftc-cot') {
@@ -514,9 +532,10 @@ adminRoute.post('/events', async (c) => {
           unresolvedPrimaryEntityId: e.primaryEntityId,
         };
         sourceDocument.parsedFields = parsedFields;
-        Object.assign(sourceDocumentUpdate, { parsedFields });
+        parsedFieldsUpdate = sql`excluded.parsed_fields`;
       }
-      const [persistedDocument] = await db(c.env.DB)
+      const updatesMetadata = sourceDocument.explicit || (e.primaryEntityId && !primaryEntityId);
+      const [writtenDocument] = await db(c.env.DB)
         .insert(schema.sourceDocuments)
         .values({
           id: sourceDocumentId,
@@ -533,12 +552,54 @@ adminRoute.post('/events', async (c) => {
         })
         .onConflictDoUpdate({
           target: schema.sourceDocuments.documentKey,
-          set: sourceDocumentUpdate,
+          set: {
+            canonicalUrl: sourceDocument.canonicalUrl,
+            ...(sourceDocument.explicit
+              ? {
+                  fetchedAt: sourceDocument.fetchedAt,
+                  publishedAt: sourceDocument.publishedAt,
+                  rawHash: sourceDocument.rawHash,
+                  rawText: sql`CASE WHEN ${sourceDocumentText} IS excluded.raw_text
+                    THEN ${schema.sourceDocuments.rawText} ELSE excluded.raw_text END`,
+                  rawTextEventId: sql`CASE WHEN ${sourceDocumentText} IS excluded.raw_text
+                    THEN ${schema.sourceDocuments.rawTextEventId} ELSE NULL END`,
+                  rawJson: sourceDocument.rawJson,
+                }
+              : {}),
+            ...(updatesMetadata ? { parsedFields: parsedFieldsUpdate } : {}),
+          },
+          setWhere: sql`${schema.sourceDocuments.canonicalUrl} IS NOT excluded.canonical_url${
+            sourceDocument.explicit
+              ? sql`
+                OR ${schema.sourceDocuments.fetchedAt} IS NOT excluded.fetched_at
+                OR ${schema.sourceDocuments.publishedAt} IS NOT excluded.published_at
+                OR ${schema.sourceDocuments.rawHash} IS NOT excluded.raw_hash
+                OR ${sourceDocumentText} IS NOT excluded.raw_text
+                OR ${schema.sourceDocuments.rawJson} IS NOT excluded.raw_json
+              `
+              : sql.empty()
+          }${
+            updatesMetadata
+              ? sql` OR ${schema.sourceDocuments.parsedFields} IS NOT ${parsedFieldsUpdate}`
+              : sql.empty()
+          }`,
         })
         .returning({
           id: schema.sourceDocuments.id,
           documentKey: schema.sourceDocuments.documentKey,
         });
+      const persistedDocument =
+        writtenDocument ??
+        (
+          await db(c.env.DB)
+            .select({
+              id: schema.sourceDocuments.id,
+              documentKey: schema.sourceDocuments.documentKey,
+            })
+            .from(schema.sourceDocuments)
+            .where(eq(schema.sourceDocuments.documentKey, sourceDocument.documentKey))
+            .limit(1)
+        )[0];
       if (!persistedDocument) throw new Error('source_document_upsert_returned_no_row');
       const eventInsert = db(c.env.DB)
         .insert(schema.events)

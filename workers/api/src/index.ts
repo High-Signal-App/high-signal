@@ -4,8 +4,8 @@ import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
 import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
-import { dispatchDueWorkflows } from './lib/workflow-scheduler';
-import { precomputeBriefSnapshots } from './routes/brief';
+import { dispatchDueWorkflows, workflowsDueAt } from './lib/workflow-scheduler';
+import { ensureBriefSnapshotForValidation } from './routes/brief';
 import { observeApiRequest } from './app-health';
 
 async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContext) {
@@ -50,31 +50,31 @@ export default {
     return handleApiRequest(request, env, ctx);
   },
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    // Keep the public brief warm and use Cloudflare's reliable half-hour clock
-    // as the control plane for GitHub-hosted ingestion. Dispatching remains
-    // fail-closed until the repository-scoped token is explicitly provisioned.
-    ctx.waitUntil(
-      precomputeBriefSnapshots(env)
-        .then((result) => {
-          if (!result.globalPublished) {
-            console.error('[cron] global brief precompute did not publish', result);
-          }
-        })
-        .catch((err) => console.error('[cron] brief precompute failed:', err))
-    );
+    // The daily publishing workflow rebuilds the Brief after ingest. The
+    // validator gets one recovery attempt if the publisher missed the edition.
+    const scheduledAt = new Date(event.scheduledTime);
     // Keeps `/data/sources` and `/data/sources/:id` off the whole-table
     // aggregate they used to recompute per cache miss. The rebuild is skipped
     // whenever it would produce the identical answer, so a quiet half hour
     // costs two bounded probes rather than a 440k-row scan.
     ctx.waitUntil(
-      refreshEventsSourceRollup(env, db(env.DB), new Date(event.scheduledTime))
+      refreshEventsSourceRollup(env, db(env.DB), scheduledAt)
         .then((result) => {
           if (result.rebuilt) console.log('[cron] events rollup rebuilt', result);
         })
         .catch((err) => console.error('[cron] events rollup refresh failed:', err))
     );
     ctx.waitUntil(
-      dispatchDueWorkflows(env, new Date(event.scheduledTime))
+      (async () => {
+        if (workflowsDueAt(scheduledAt).some((workflow) => workflow.purpose === 'validate')) {
+          try {
+            await ensureBriefSnapshotForValidation(env);
+          } catch (error) {
+            console.error('[cron] daily Brief recovery failed:', error);
+          }
+        }
+        return dispatchDueWorkflows(env, scheduledAt);
+      })()
         .then((results) => {
           for (const result of results) {
             if (result.status === 'failed')

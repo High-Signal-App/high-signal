@@ -1,3 +1,4 @@
+import { sourceDocumentText } from '../lib/source-document-text';
 import { Hono, type Context } from 'hono';
 import { and, desc, eq, gte, inArray, like, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
@@ -1224,7 +1225,7 @@ dataRoute.get('/records/:id', async (c) => {
         entityName: schema.entities.name,
         publishedAt: schema.events.publishedAt,
         ingestedAt: schema.events.ingestedAt,
-        retainedText: schema.sourceDocuments.rawText,
+        retainedText: sourceDocumentText,
         documentFetchedAt: schema.sourceDocuments.fetchedAt,
         documentHash: schema.sourceDocuments.rawHash,
         discussionUrl: sql<unknown>`case when json_valid(${schema.sourceDocuments.parsedFields})

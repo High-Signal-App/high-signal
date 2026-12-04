@@ -112,7 +112,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const monitoring = localStockPreview ? null : (
     <>
       <VitalsReporter />
-      <AppHealthAnalytics />
+      {process.env['NEXT_PUBLIC_APP_HEALTH_BROWSER_TELEMETRY'] === '1' && <AppHealthAnalytics />}
     </>
   );
   const app = (

@@ -58,7 +58,11 @@ import {
   parseDailyBriefRequest,
   safeCategory,
 } from '../routes/brief';
-import { dailySignalEdition, precomputeBriefSnapshots } from '../routes/brief/route';
+import {
+  dailySignalEdition,
+  ensureBriefSnapshotForValidation,
+  precomputeBriefSnapshots,
+} from '../routes/brief/route';
 import { buildReaderEdition, istDay, type BriefSnapshot } from '@high-signal/shared';
 import { createHistoryGrant } from '../lib/history-access';
 import { app as apiApp } from '../app';
@@ -970,6 +974,28 @@ describe('brief precompute', () => {
         evidence_status: 'official',
       },
     ]);
+  });
+
+  it('skips daily recovery when a qualified edition already exists', async () => {
+    const news = await mocks.buildNews();
+    mocks.buildNews.mockClear();
+    mocks.tryGetPrecomputedSnapshot.mockResolvedValue({
+      generatedAt: new Date().toISOString(),
+      region: 'global',
+      news,
+      stocks: [],
+      ideas: [],
+      trends: [],
+    });
+    await ensureBriefSnapshotForValidation(env);
+    expect(mocks.tryGetPrecomputedSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.buildNews).not.toHaveBeenCalled();
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('rebuilds a missing edition before validation', async () => {
+    await ensureBriefSnapshotForValidation(env);
+    expect(mocks.insertBriefSnapshot).toHaveBeenCalledTimes(5);
   });
 
   it('stores a news-only edition and scopes stock reads to its exact IST day', async () => {
