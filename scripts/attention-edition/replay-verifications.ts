@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { adminRoute } from '../../workers/api/src/routes/admin';
 import { localAttentionBinding } from '../local-attention-db';
+import { referenceReplay } from './replay-references';
 
 type Operation = { seq: number; slot: number; path: string; body: string; recorded_at: number };
 
@@ -43,6 +44,7 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
   );
   const existsSlot = target.prepare('SELECT 1 FROM local_attention_slots WHERE slot=?');
   const record = target.prepare('INSERT INTO local_attention_compare_journal VALUES(?,?,?)');
+  const applyReferences = referenceReplay(source, target);
   const binding = localAttentionBinding(target);
   const token = randomBytes(32).toString('hex');
   return async (beforeMs: number) => {
@@ -55,6 +57,7 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
         throw new Error(
           'Local verification operation lacks a supported path or a locally observed slot'
         );
+      applyReferences(row.recorded_at);
       const realNow = Date.now;
       target.exec('BEGIN IMMEDIATE');
       try {
@@ -83,5 +86,6 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
         Date.now = realNow;
       }
     }
+    applyReferences(beforeMs);
   };
 }

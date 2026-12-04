@@ -89,6 +89,45 @@ function assertNoRows(db: D1Database, query: string, ...args: unknown[]) {
 }
 
 // Bulk-bind JSON values; one indexed old-row assertion and one upsert per small group.
+function* groupedRows(group: Change[], keys: string[], cols: string[]) {
+  const seen = new Set<string>();
+  let rows: Change[] = [];
+  let size = 0;
+  for (const row of group) {
+    for (const value of row.before === null ? [row.after] : [row.before, row.after]) {
+      if (
+        !value ||
+        Object.keys(value).length !== cols.length ||
+        cols.some(
+          (k) =>
+            !(k in value) ||
+            ![null, 'number', 'string'].includes(value[k] === null ? null : typeof value[k])
+        )
+      )
+        throw new Error('Invalid row schema');
+    }
+    const id = JSON.stringify(keys.map((k) => row.after[k]));
+    if (
+      seen.has(id) ||
+      keys.some(
+        (k) => row.after[k] === null || (row.before !== null && row.before[k] !== row.after[k])
+      )
+    )
+      throw new Error('Changed or duplicate primary key');
+    seen.add(id);
+    const bytes = new TextEncoder().encode(JSON.stringify(row)).byteLength + 2;
+    if (bytes > 250000) throw new Error('Row exceeds daily handoff budget');
+    if (size + bytes > 250000 && rows.length) {
+      yield rows;
+      rows = [];
+      size = 0;
+    }
+    rows.push(row);
+    size += bytes;
+  }
+  if (rows.length) yield rows;
+}
+
 export async function stateBatch(db: D1Database, data: Handoff, digest: string) {
   const statements = [
     assertNoRows(
@@ -117,7 +156,6 @@ export async function stateBatch(db: D1Database, data: Handoff, digest: string) 
     const cols = info.results.map((x) => x.name);
     if (!cols.length || cols.some((x) => !/^[a-z][a-z0-9_]*$/.test(x)))
       throw new Error('Unexpected handoff schema');
-    const seen = new Set<string>();
     const key = keys
       .map((k) => 's.' + k + " IS json_extract(j.value,'$.after." + k + "')")
       .join(' AND ');
@@ -166,41 +204,7 @@ export async function stateBatch(db: D1Database, data: Handoff, digest: string) 
           .bind(payload)
       );
     };
-    let rows: Change[] = [];
-    let size = 0;
-    for (const row of group) {
-      for (const value of row.before === null ? [row.after] : [row.before, row.after]) {
-        if (
-          !value ||
-          Object.keys(value).length !== cols.length ||
-          cols.some(
-            (k) =>
-              !(k in value) ||
-              ![null, 'number', 'string'].includes(value[k] === null ? null : typeof value[k])
-          )
-        )
-          throw new Error('Invalid row schema');
-      }
-      const id = JSON.stringify(keys.map((k) => row.after[k]));
-      if (
-        seen.has(id) ||
-        keys.some(
-          (k) => row.after[k] === null || (row.before !== null && row.before[k] !== row.after[k])
-        )
-      )
-        throw new Error('Changed or duplicate primary key');
-      seen.add(id);
-      const bytes = new TextEncoder().encode(JSON.stringify(row)).byteLength + 2;
-      if (bytes > 250000) throw new Error('Row exceeds daily handoff budget');
-      if (size + bytes > 250000 && rows.length) {
-        flush(rows);
-        rows = [];
-        size = 0;
-      }
-      rows.push(row);
-      size += bytes;
-    }
-    if (rows.length) flush(rows);
+    for (const rows of groupedRows(group, keys, cols)) flush(rows);
   }
   statements.push(
     db

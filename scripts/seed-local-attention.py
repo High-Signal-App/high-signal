@@ -23,7 +23,7 @@ TABLES = (
 )
 
 
-def remote(sql):
+def remote(sql, meter=None):
     args = [
         "pnpm",
         "--filter",
@@ -53,6 +53,10 @@ def remote(sql):
     (data,) = json.loads(result.stdout)
     if not data.get("success") or data["meta"]["rows_written"]:
         raise RuntimeError("Unexpected result from D1 read")
+    if meter is not None:
+        meter["queries"] += 1
+        meter["rows_read"] += data["meta"]["rows_read"]
+        meter["rows_written"] += data["meta"]["rows_written"]
     return data["results"]
 
 

@@ -221,6 +221,37 @@ def stage(encoded, digest, expiry):
     )
 
 
+def require_local_candidate(path, end):
+    with readonly(path) as db:
+        if (
+            not exists(db, "local_attention_reference_cursor")
+            or (
+                db.execute(
+                    "SELECT MAX(through) FROM local_attention_reference_cursor"
+                ).fetchone()[0]
+                or 0
+            )
+            < end - 86400
+        ):
+            raise ValueError(
+                "Independent public editorial references have not been reconciled during the handoff day"
+            )
+        if exists(db, "local_attention_verifications") and exists(
+            db, "local_attention_outbox"
+        ):
+            row = db.execute(
+                """SELECT 1 FROM local_attention_verifications v JOIN local_attention_outbox o ON o.slot=v.slot AND o.path='/sync'
+              JOIN json_each(o.body,'$.signals') s ON json_extract(s.value,'$.slug')=json_extract(v.result,'$.candidateSlug')
+              WHERE v.slot<? AND json_extract(v.result,'$.status')='verified_candidate' AND json_array_length(v.result,'$.retrievedHosts')>=2 LIMIT 1""",
+                (end,),
+            ).fetchone()
+            if row:
+                return
+    raise ValueError(
+        "A locally verified multi-publisher candidate and matching original draft acknowledgement are required before switching producers"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("before", "after", "output", "edition-checks"):
@@ -264,33 +295,7 @@ def main():
             args.end, ZoneInfo("Asia/Kolkata")
         ).date() - dt.timedelta(days=1)
         qualified_days(args.edition_checks, through)
-        with readonly(args.after) as after:
-            qualified = (
-                exists(after, "local_attention_verifications")
-                and after.execute(
-                    "SELECT 1 FROM local_attention_verifications WHERE slot<? AND json_extract(result,'$.status')='verified_candidate' AND json_array_length(result,'$.retrievedHosts')>=2 LIMIT 1",
-                    (args.end,),
-                ).fetchone()
-            )
-            actual_draft = (
-                exists(after, "local_attention_outbox")
-                and after.execute(
-                    "SELECT 1 FROM local_attention_outbox WHERE path='/sync' AND slot<? LIMIT 1",
-                    (args.end,),
-                ).fetchone()
-            )
-        if qualified and actual_draft:
-            with readonly(args.after) as db:
-                qualified = db.execute(
-                    """SELECT 1 FROM local_attention_verifications v JOIN local_attention_outbox o ON o.slot=v.slot AND o.path='/sync'
-                  JOIN json_each(o.body,'$.signals') s ON json_extract(s.value,'$.slug')=json_extract(v.result,'$.candidateSlug')
-                  WHERE v.slot<? AND json_extract(v.result,'$.status')='verified_candidate' AND json_array_length(v.result,'$.retrievedHosts')>=2 LIMIT 1""",
-                    (args.end,),
-                ).fetchone()
-        if not qualified or not actual_draft:
-            raise ValueError(
-                "A locally verified multi-publisher candidate and original draft acknowledgement are required before switching producers"
-            )
+        require_local_candidate(args.after, args.end)
         if handoff["unacknowledged_requests"]:
             raise ValueError("Original article verification is incomplete")
         os.umask(0o077)

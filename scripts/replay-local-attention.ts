@@ -105,7 +105,7 @@ async function applySlot(database: DatabaseSync, observations: Observation[], co
   }
 }
 
-async function main() {
+function replayOptions() {
   const { values } = parseArgs({
     options: {
       database: { type: 'string' },
@@ -130,6 +130,11 @@ async function main() {
     if (source.dev === target.dev && source.ino === target.ino)
       throw new Error('Source journal and comparison database must be distinct');
   }
+  return { values, cutoff, verificationPath };
+}
+
+async function main() {
+  const { values, cutoff, verificationPath } = replayOptions();
   const database = new DatabaseSync(values.database);
   let verification: DatabaseSync | undefined;
   try {

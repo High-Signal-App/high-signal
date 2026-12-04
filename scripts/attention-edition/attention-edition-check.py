@@ -418,23 +418,7 @@ def replay(args, seed, cutoff, scratch, seq):
     return str(projection)
 
 
-def check(args):
-    now = dt.datetime.now(UTC)
-    day = now.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
-    base = args.state / day
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    result = {
-        "day": day,
-        "checked_at": now.isoformat(),
-        "windows": {},
-        "edition_match": False,
-        "matches_all_source_and_edition_checks": False,
-    }
-    marker = read(PUBLIC + "/daily/published.json")["editionDate"]
-    result["published_date"] = marker
-    if marker != day:
-        result["status"] = "waiting_for_published_edition"
-        return result
+def read_public_edition(args, base, day, result):
     receipts = base / "publisher.json"
     if receipts.exists():
         ref = json.loads(receipts.read_text())
@@ -479,21 +463,14 @@ def check(args):
         k = (entry["day"], b["region"])
         original = proof.get(k, {}).get("generatedAt") or b["generatedAt"]
         groups.setdefault(original, {})["/".join(k)] = b
-    if not args.db.is_file() or not args.python.is_file():
-        result["status"] = "waiting_for_collector"
-        return result
-    for timestamp in sorted(groups):
-        result["windows"][timestamp] = {"window_end": timestamp}
-    if any(not available_seed(args, parse_stamp(timestamp)) for timestamp in groups):
-        for timestamp, items in sorted(groups.items()):
-            result["windows"][timestamp] = source_report(
-                args, items, parse_stamp(timestamp)
-            )
-        result["status"] = "edition_predates_local_bootstrap_or_bootstrap_in_progress"
-        return result
+    return snapshot, groups, proof, official
+
+
+def generate_candidate(args, base, snapshot, groups, result):
     mappings = {}
     verified = {}
-    candidate_store = args.candidates / day
+    program = Path(__file__).with_name("shadow-edition.mjs")
+    candidate_store = args.candidates / result["day"]
     candidate_store.mkdir(parents=True, exist_ok=True, mode=0o700)
     # No mutable hosted attention rows are copied into the candidate after
     # bootstrap. Each temporary projection only sees inputs collected before
@@ -508,7 +485,7 @@ def check(args):
             except ValueError as exc:
                 result["status"] = "replay_unqualified"
                 result["replay_failure"] = str(exc)
-                return result
+                return None
             if getattr(args, "verification_db", None) is not None:
                 verified[timestamp] = verification_report(
                     project, args.verification_db, end, attention_rows(items)
@@ -534,6 +511,10 @@ def check(args):
             timeout=300,
         )
         temporary.replace(candidate)
+    return candidate, verified
+
+
+def check_candidate_sources(args, groups, candidate, verified, result):
     candidate_entries = json.loads(candidate.read_text())["entries"]
     local_entries = {
         row["day"] + "/" + row["brief"]["region"]: row["brief"]
@@ -548,7 +529,7 @@ def check(args):
         if timestamp in verified:
             result["windows"][timestamp]["local_verification"] = verified[timestamp]
     persist(
-        candidate_store / "input-provenance.json",
+        candidate.parent / "input-provenance.json",
         {
             "input": "local-attention-sqlite",
             "windows": {
@@ -557,6 +538,9 @@ def check(args):
             },
         },
     )
+
+
+def compare_editions(args, candidate, day, proof, official, result):
     local = checksums(args, candidate, day)
     result["candidate_generated"] = True
     if official:
@@ -586,6 +570,44 @@ def check(args):
         else "unqualified_or_editorial_difference"
     )
     return result
+
+
+def check(args):
+    now = dt.datetime.now(UTC)
+    day = now.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    base = args.state / day
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    result = {
+        "day": day,
+        "checked_at": now.isoformat(),
+        "windows": {},
+        "edition_match": False,
+        "matches_all_source_and_edition_checks": False,
+    }
+    marker = read(PUBLIC + "/daily/published.json")["editionDate"]
+    result["published_date"] = marker
+    if marker != day:
+        result["status"] = "waiting_for_published_edition"
+        return result
+    snapshot, groups, proof, official = read_public_edition(args, base, day, result)
+    if not args.db.is_file() or not args.python.is_file():
+        result["status"] = "waiting_for_collector"
+        return result
+    for timestamp in sorted(groups):
+        result["windows"][timestamp] = {"window_end": timestamp}
+    if any(not available_seed(args, parse_stamp(timestamp)) for timestamp in groups):
+        for timestamp, items in sorted(groups.items()):
+            result["windows"][timestamp] = source_report(
+                args, items, parse_stamp(timestamp)
+            )
+        result["status"] = "edition_predates_local_bootstrap_or_bootstrap_in_progress"
+        return result
+    built = generate_candidate(args, base, snapshot, groups, result)
+    if built is None:
+        return result
+    candidate, verified = built
+    check_candidate_sources(args, groups, candidate, verified, result)
+    return compare_editions(args, candidate, day, proof, official, result)
 
 
 def run(args):

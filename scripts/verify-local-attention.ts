@@ -16,44 +16,11 @@ const allowed = new Set([
   '/mts/verification-results',
 ]);
 
-async function main() {
-  const { values } = parseArgs({
-    options: {
-      database: { type: 'string' },
-      python: { type: 'string' },
-      slot: { type: 'string' },
-      'local-ai-url': { type: 'string' },
-      model: { type: 'string' },
-      provider: { type: 'string' },
-      'source-id': { type: 'string' },
-    },
-  });
-  if (
-    !values.database ||
-    !values.python ||
-    !values.slot ||
-    !values['local-ai-url'] ||
-    !values.model
-  )
-    throw new Error('Supply database, python, slot, local-ai-url and model');
-  const ai = new URL(values['local-ai-url']);
-  if (ai.hostname !== '127.0.0.1' || ai.protocol !== 'http:' || ai.username || ai.password)
-    throw new Error('A local inference server is required');
-  const slot = Number(values.slot);
-  if (!Number.isSafeInteger(slot) || slot % 1800 !== 0)
-    throw new Error('Expected a UTC half-hour slot');
-  const database = new DatabaseSync(values.database);
-  database.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;
-    CREATE TABLE IF NOT EXISTS local_attention_journal(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,recorded_at INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS local_attention_outbox(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,digest TEXT UNIQUE NOT NULL);
-    CREATE TABLE IF NOT EXISTS local_attention_verifications(slot INTEGER NOT NULL,provider TEXT NOT NULL,source_id TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(slot,provider,source_id));`);
-  if (!database.prepare('SELECT 1 FROM local_attention_slots WHERE slot=?').get(slot))
-    throw new Error('This local slot has not been ingested');
+function verificationServer(database: DatabaseSync, slot: number, token: string) {
   const binding = localAttentionBinding(database);
-  const token = randomBytes(32).toString('hex');
   // Only the child verifier has this ephemeral credential. The parent process
   // saves accepted source/draft operations for replay through the real admin API.
-  const server = createServer(async (incoming, out) => {
+  return createServer(async (incoming, out) => {
     const path = incoming.url?.replace(/^\/admin/, '') ?? '';
     if (
       incoming.method !== 'POST' ||
@@ -108,6 +75,48 @@ async function main() {
       out.writeHead(500).end('{"error":"local_verification_delivery_failed"}');
     }
   });
+}
+
+function verificationOptions() {
+  const { values } = parseArgs({
+    options: {
+      database: { type: 'string' },
+      python: { type: 'string' },
+      slot: { type: 'string' },
+      'local-ai-url': { type: 'string' },
+      model: { type: 'string' },
+      provider: { type: 'string' },
+      'source-id': { type: 'string' },
+    },
+  });
+  if (
+    !values.database ||
+    !values.python ||
+    !values.slot ||
+    !values['local-ai-url'] ||
+    !values.model
+  )
+    throw new Error('Supply database, python, slot, local-ai-url and model');
+  const ai = new URL(values['local-ai-url']);
+  if (ai.hostname !== '127.0.0.1' || ai.protocol !== 'http:' || ai.username || ai.password)
+    throw new Error('A local inference server is required');
+  const slot = Number(values.slot);
+  if (!Number.isSafeInteger(slot) || slot % 1800 !== 0)
+    throw new Error('Expected a UTC half-hour slot');
+  return { values, ai, slot };
+}
+
+async function main() {
+  const { values, ai, slot } = verificationOptions();
+  const database = new DatabaseSync(values.database);
+  database.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;
+    CREATE TABLE IF NOT EXISTS local_attention_journal(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,recorded_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS local_attention_outbox(seq INTEGER PRIMARY KEY,slot INTEGER NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,digest TEXT UNIQUE NOT NULL);
+    CREATE TABLE IF NOT EXISTS local_attention_verifications(slot INTEGER NOT NULL,provider TEXT NOT NULL,source_id TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(slot,provider,source_id));`);
+  if (!database.prepare('SELECT 1 FROM local_attention_slots WHERE slot=?').get(slot))
+    throw new Error('This local slot has not been ingested');
+  const token = randomBytes(32).toString('hex');
+  const server = verificationServer(database, slot, token);
   await new Promise<void>((ready, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', ready);
@@ -123,7 +132,7 @@ async function main() {
       const rows = database
         .prepare(`SELECT r.source_id,r.request FROM local_attention_requests r
         LEFT JOIN local_attention_verifications v USING(slot,provider,source_id)
-        WHERE r.slot=? AND r.provider=? AND (? IS NULL OR r.source_id=?) AND v.source_id IS NULL ORDER BY r.rowid`)
+        WHERE r.slot=? AND r.provider=? AND (? IS NULL OR r.source_id=?) AND (v.source_id IS NULL OR json_extract(v.result,'$.status')='failed') ORDER BY r.rowid`)
         .all(slot, provider, values['source-id'] ?? null, values['source-id'] ?? null);
       if (!rows.length) continue;
       found = true;
@@ -158,7 +167,9 @@ async function main() {
       const expected = new Set(rows.map((row) => row.source_id));
       if (results.length !== rows.length || results.some((r) => !expected.delete(r.shortId)))
         throw new Error('Incomplete verifier results');
-      const insert = database.prepare('INSERT INTO local_attention_verifications VALUES(?,?,?,?)');
+      const insert = database.prepare(
+        "INSERT INTO local_attention_verifications VALUES(?,?,?,?) ON CONFLICT(slot,provider,source_id) DO UPDATE SET result=excluded.result WHERE json_extract(local_attention_verifications.result,'$.status')='failed'"
+      );
       database.exec('BEGIN IMMEDIATE');
       try {
         for (const result of results)
