@@ -59,7 +59,11 @@ describe('source text storage', () => {
         VALUES ('legacy-event','news:fixture','https://example.org/fixture',?,?,'hash-fixture','fixture-document',?)`)
         .bind(Date.parse(publishedAt) / 1000, original, Date.parse(publishedAt) / 1000)
         .run();
+      const columnsAndBody = (relation: 'source_documents' | 'source_documents_export') =>
+        local.binding.prepare(`SELECT * FROM ${relation} WHERE document_key='fixture'`).first();
+      const beforeMigration = await columnsAndBody('source_documents');
       applyMigration(local, migration);
+      expect(await columnsAndBody('source_documents_export')).toEqual(beforeMigration);
       await ingest({ ...fixture, rawHash: 'another-event-hash', content: correction });
       const batch = { action: 'compact', after: 0, through: 10 };
       expect((await post('/source-text-storage', batch, false)).status).toBe(401);
@@ -68,6 +72,9 @@ describe('source text storage', () => {
         changed: 1,
       });
       expect(await read()).toMatchObject({ raw_text: null, logical_text: original });
+      const exported = await columnsAndBody('source_documents_export');
+      expect(Object.keys(exported ?? {})).toEqual(Object.keys(beforeMigration ?? {}));
+      expect(exported?.['raw_text']).toBe(original);
       expect(await (await post('/source-text-storage', batch)).json()).toMatchObject({
         changed: 0,
       });

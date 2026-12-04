@@ -9,6 +9,11 @@ and *what blew up?*.
 
 ## Compact duplicate source text
 
+Set any local publisher or reference refresh to read from the logical
+`source_documents_export` view when present, falling back to the physical table
+on earlier schemas. The view returns the original document columns and the complete
+text, even if the backing event is outside the exported time window.
+
 Apply D1 migration `0034_share_duplicate_source_text.sql`, then deploy the API
 that resolves both storage forms. The migration alone leaves original bodies in
 place, so it is compatible with the previous API until a compaction batch runs.
