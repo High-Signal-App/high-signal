@@ -14,7 +14,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { desc, sql } from 'drizzle-orm';
+import { desc, gte, sql } from 'drizzle-orm';
 import {
   buildBriefEditionReceipt,
   categoryStatesForSnapshot,
@@ -636,6 +636,7 @@ briefRoute.get('/dates', async (c) => {
       c.env.TURNSTILE_SECRET
     );
     if (historyGranted) c.header('Cache-Control', 'private, no-store');
+    const now = new Date();
     const rows = await database
       .select({
         date: schema.dailyBriefSnapshots.date,
@@ -646,6 +647,7 @@ briefRoute.get('/dates', async (c) => {
         >`max(case when ${schema.dailyBriefSnapshots.region} = 'global' then ${schema.dailyBriefSnapshots.briefJson} end)`,
       })
       .from(schema.dailyBriefSnapshots)
+      .where(historyGranted ? undefined : gte(schema.dailyBriefSnapshots.date, istDay(now, -1)))
       // d1-scan: reviewed-unbounded issue=#145 reason=one row per day-region with a 500-date response ceiling
       .groupBy(schema.dailyBriefSnapshots.date)
       .orderBy(desc(schema.dailyBriefSnapshots.date))
@@ -653,7 +655,7 @@ briefRoute.get('/dates', async (c) => {
 
     return c.json({
       dates: rows
-        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date))
+        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date, now))
         .map((r) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {
