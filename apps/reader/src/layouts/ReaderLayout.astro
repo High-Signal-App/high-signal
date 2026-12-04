@@ -11,6 +11,7 @@ const { title, description, pathname, index = true } = Astro.props;
 const canonical = new URL(pathname, SITE_URL).href;
 const dailyStatic = import.meta.env.PUBLIC_DAILY_STATIC_BRIEF === true;
 const assetPrefix = dailyStatic ? '/daily' : '';
+const socialImage = new URL(dailyStatic ? '/daily/footer-art/high-signal.webp' : '/opengraph-image', SITE_URL).href;
 ---
 <!doctype html>
 <html lang="en" data-theme="ink" data-mode="dark" data-reading-view="brief">
@@ -32,12 +33,12 @@ const assetPrefix = dailyStatic ? '/daily' : '';
     <meta property="og:site_name" content="High Signal" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={`${SITE_URL}/opengraph-image`} />
+    <meta property="og:image" content={socialImage} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:creator" content={SITE_TWITTER} />
-    <meta name="twitter:image" content={`${SITE_URL}/opengraph-image`} />
+    <meta name="twitter:image" content={socialImage} />
     <script is:inline>
       try { if (localStorage.getItem('high-signal-reading-view') === 'newspaper') document.documentElement.dataset.readingView = 'newspaper'; } catch {}
     </script>
