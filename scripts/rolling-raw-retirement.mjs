@@ -92,7 +92,7 @@ function triggers(fields, token) {
 
 // No observer matches outside this bounded session, even after host power loss.
 // Source writes stop adding entries at the first overflow marker.
-export async function openWindow(db, ledger, admission, ttl = maxSeconds) {
+async function checkMutationAdmission(db, ledger, admission) {
   if (
     !/^[a-f0-9]{64}$/.test(
       ledger.prepare('SELECT scope FROM archive_scope WHERE singleton=1').get()?.scope ?? ''
@@ -128,6 +128,11 @@ export async function openWindow(db, ledger, admission, ttl = maxSeconds) {
     )
       throw new Error('Unsupported raw-table write amplification');
   }
+  return { now, before };
+}
+
+export async function openWindow(db, ledger, admission, ttl = maxSeconds) {
+  const { now, before } = await checkMutationAdmission(db, ledger, admission);
   const policy = referenceFields;
   if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > maxSeconds)
     throw new Error('Invalid lease duration');
@@ -338,6 +343,40 @@ function chunked(rows) {
   return batches;
 }
 
+function selectUncitedRows(batch, fields, inventory) {
+  const capture = batch.rows.filter((r) => {
+    if (JSON.stringify(Object.keys(r.row)) !== JSON.stringify(['rowid', ...fields]))
+      throw new Error('Archive schema changed');
+    // Public reference extraction has a defined grammar for normal product keys.
+    // Future provider-assigned IDs must remain online until the collector covers them.
+    if (
+      !/^[0-9a-f]{16}$/i.test(r.row.id) ||
+      (r.row.source_document_id && !/^[0-9a-f]{16}$/i.test(r.row.source_document_id))
+    )
+      return false;
+    return !r.requiresDocumentResolution && !inventory.protectedRow(batch.table, r);
+  });
+  const rows = capture.map((r) => [
+    r.row.rowid,
+    ...fields.map((f) => r.row[f]),
+    ...(batch.table === 'events' ? [r.linkedDocumentUrl] : []),
+  ]);
+  return rows;
+}
+
+function reserveD1Writes(ledger, admission, rows, at) {
+  ledger.exec(
+    'CREATE TABLE IF NOT EXISTS retirement_write_reservations(day TEXT PRIMARY KEY,rows INTEGER NOT NULL) WITHOUT ROWID'
+  );
+  const day = new Date(at).toISOString().slice(0, 10);
+  const credit = admission.availableD1Writes - 5000;
+  const hold = ledger.prepare(
+    'INSERT INTO retirement_write_reservations VALUES (?,?) ON CONFLICT(day) DO UPDATE SET rows=rows+excluded.rows WHERE rows+excluded.rows<=?'
+  );
+  if (rows && (rows * 16 > credit || !hold.run(day, rows * 16, Math.min(270336, credit)).changes))
+    throw new Error('Daily D1 retirement allocation exhausted');
+}
+
 export async function retireNext({
   db,
   ledger,
@@ -371,23 +410,7 @@ export async function retireNext({
   for (const [i, table] of Object.keys(stages).entries())
     if (JSON.stringify(both[i].results.map((r) => r.name)) !== JSON.stringify(stages[table]))
       throw new Error('Raw storage schema changed');
-  const capture = batch.rows.filter((r) => {
-    if (JSON.stringify(Object.keys(r.row)) !== JSON.stringify(['rowid', ...fields]))
-      throw new Error('Archive schema changed');
-    // Public reference extraction has a defined grammar for normal product keys.
-    // Future provider-assigned IDs must remain online until the collector covers them.
-    if (
-      !/^[0-9a-f]{16}$/i.test(r.row.id) ||
-      (r.row.source_document_id && !/^[0-9a-f]{16}$/i.test(r.row.source_document_id))
-    )
-      return false;
-    return !r.requiresDocumentResolution && !inventory.protectedRow(batch.table, r);
-  });
-  const rows = capture.map((r) => [
-    r.row.rowid,
-    ...fields.map((f) => r.row[f]),
-    ...(batch.table === 'events' ? [r.linkedDocumentUrl] : []),
-  ]);
+  const rows = selectUncitedRows(batch, fields, inventory);
   const cutoff = Math.floor(clock() / 1000) - 7 * 86400,
     removed = [];
   ledger.exec(
@@ -395,20 +418,7 @@ export async function retireNext({
   );
   const sql = matches(batch.table, fields);
   const source = window.catalog;
-  ledger.exec(
-    'CREATE TABLE IF NOT EXISTS retirement_write_reservations(day TEXT PRIMARY KEY,rows INTEGER NOT NULL) WITHOUT ROWID'
-  );
-  const day = new Date(clock()).toISOString().slice(0, 10);
-  const credit = window.admission.availableD1Writes - 5000;
-  const hold = ledger.prepare(
-    'INSERT INTO retirement_write_reservations VALUES (?,?) ON CONFLICT(day) DO UPDATE SET rows=rows+excluded.rows WHERE rows+excluded.rows<=?'
-  );
-  if (
-    rows.length &&
-    (rows.length * 16 > credit ||
-      !hold.run(day, rows.length * 16, Math.min(270336, credit)).changes)
-  )
-    throw new Error('Daily D1 retirement allocation exhausted');
+  reserveD1Writes(ledger, window.admission, rows.length, clock());
   // The outbox and archived original are retained after partial success/crash.
   // Replaying the exact predicate cannot delete a changed replacement row.
   for (const values of chunked(rows)) {
@@ -441,6 +451,60 @@ export async function retireNext({
     retired: removed.length,
     idsDigest: createHash('sha256').update(JSON.stringify(removed)).digest('hex'),
   };
+}
+
+async function restoreOriginal({ db, ledger, window, lookup, files, feed, id }) {
+  const segment = lookup.get(feed, id);
+  if (!segment) throw new Error('Missing immutable archive receipt for cited ID');
+  const file = await files.get(segment.object_key);
+  const packed = Buffer.from(await new Response(file.body).arrayBuffer());
+  const { rows, table } = validatePromotedSegment(segment, packed);
+  const r = rows[segment.slot]?.row;
+  if (
+    !r ||
+    r.id !== id ||
+    table !== feed ||
+    JSON.stringify(Object.keys(r)) !== JSON.stringify(['rowid', ...stages[feed]])
+  )
+    throw new Error('Restore source differs from the retired record');
+  if (
+    feed === 'events' &&
+    r.source_document_id &&
+    !(await db
+      .prepare('SELECT id FROM source_documents WHERE id=?')
+      .bind(r.source_document_id)
+      .first())
+  )
+    throw new Error('Restore the referenced source document before making its citation public');
+  // IDs are authoritative. Prefer the original physical rowid when free.
+  // Another row using that slot, or a conflicting unique key, requires
+  // operator reconciliation; an extant ID is never overwritten.
+  const columns = ['rowid', ...stages[feed]];
+  const sql =
+    'INSERT INTO ' +
+    quote(feed) +
+    '(' +
+    columns.map(quote).join(',') +
+    ') SELECT ' +
+    columns.map(() => '?').join(',') +
+    ' WHERE NOT EXISTS(SELECT 1 FROM ' +
+    quote(feed) +
+    ' WHERE id=?) AND (' +
+    schemaQuery +
+    ') IS ?';
+  reserveD1Writes(ledger, window.admission, 1, Date.now());
+  const outcome = await db
+    .prepare(sql)
+    .bind(...columns.map((k) => r[k]), id, window.catalog)
+    .run();
+  if (
+    !outcome.success ||
+    !(await db
+      .prepare('SELECT id FROM ' + quote(feed) + ' WHERE id=?')
+      .bind(id)
+      .first())
+  )
+    throw new Error('Could not rehydrate cited archive record');
 }
 
 // The publication coordinator must call this before activating the edition.
@@ -490,63 +554,7 @@ export async function restoreNewCitations({
       .bind(id)
       .first();
     if (!live) {
-      const segment = lookup.get(feed, id);
-      if (!segment) throw new Error('Missing immutable archive receipt for cited ID');
-      const file = await files.get(segment.object_key);
-      const packed = Buffer.from(await new Response(file.body).arrayBuffer());
-      const { rows, table } = validatePromotedSegment(segment, packed);
-      const r = rows[segment.slot]?.row;
-      if (
-        !r ||
-        r.id !== id ||
-        table !== feed ||
-        JSON.stringify(Object.keys(r)) !== JSON.stringify(['rowid', ...stages[feed]])
-      )
-        throw new Error('Restore source differs from the retired record');
-      if (
-        feed === 'events' &&
-        r.source_document_id &&
-        !(await db
-          .prepare('SELECT id FROM source_documents WHERE id=?')
-          .bind(r.source_document_id)
-          .first())
-      )
-        throw new Error('Restore the referenced source document before making its citation public');
-      // IDs are authoritative. Prefer the original physical rowid when free.
-      // Another row using that slot, or a conflicting unique key, requires
-      // operator reconciliation; an extant ID is never overwritten.
-      const columns = ['rowid', ...stages[feed]];
-      const sql =
-        'INSERT INTO ' +
-        quote(feed) +
-        '(' +
-        columns.map(quote).join(',') +
-        ') SELECT ' +
-        columns.map(() => '?').join(',') +
-        ' WHERE NOT EXISTS(SELECT 1 FROM ' +
-        quote(feed) +
-        ' WHERE id=?) AND (' +
-        schemaQuery +
-        ') IS ?';
-      const spent = ledger.prepare(
-        'INSERT INTO retirement_write_reservations VALUES (?,?) ON CONFLICT(day) DO UPDATE SET rows=rows+excluded.rows WHERE rows+excluded.rows<=?'
-      );
-      const day = new Date().toISOString().slice(0, 10);
-      const credit = Math.min(270336, window.admission.availableD1Writes - 5000);
-      if (credit < 16 || !spent.run(day, 16, credit).changes)
-        throw new Error('Recovery D1 write allocation exhausted');
-      const outcome = await db
-        .prepare(sql)
-        .bind(...columns.map((k) => r[k]), id, window.catalog)
-        .run();
-      if (
-        !outcome.success ||
-        !(await db
-          .prepare('SELECT id FROM ' + quote(feed) + ' WHERE id=?')
-          .bind(id)
-          .first())
-      )
-        throw new Error('Could not rehydrate cited archive record');
+      await restoreOriginal({ db, ledger, window, lookup, files, feed, id });
       restored++;
     }
     ledger.prepare('DELETE FROM attempted_retirements WHERE feed=? AND id=?').run(feed, id);

@@ -1,3 +1,26 @@
+function addPlatformAliases(keys, url, host, p) {
+  const reddit =
+    host === 'redd.it'
+      ? p.match(/^\/([a-z0-9]+)\/?$/i)
+      : /^(?:old\.|new\.|np\.)?reddit\.com$/.test(host)
+        ? p.match(/\/comments\/([a-z0-9]+)/i)
+        : null;
+  if (reddit) keys.add('reddit:' + reddit[1].toLowerCase());
+  if (['youtube.com', 'm.youtube.com', 'youtu.be'].includes(host)) {
+    const id =
+      host === 'youtu.be'
+        ? p.split('/')[1]
+        : (url.searchParams.get('v') ?? p.match(/^\/(?:live|shorts|embed)\/([^/]+)/)?.[1]);
+    if (id && /^[\w-]{11}$/.test(id)) keys.add('youtube:' + id);
+  }
+  const status = /^(?:mobile\.)?(?:twitter\.com|x\.com)$/.test(host)
+    ? p.match(/\/status\/(\d+)/)
+    : null;
+  if (status) keys.add('x-status:' + status[1]);
+  const hn = url.searchParams.get('id');
+  if (host === 'news.ycombinator.com' && p === '/item' && hn && /^\d+$/.test(hn))
+    keys.add('hn:' + hn);
+}
 function normal(url) {
   try {
     const u = new URL(url.replaceAll('&amp;', '&'));
@@ -66,27 +89,7 @@ function aliasKeys(value) {
     try {
       keys.add('url:' + u.host + decodeURI(encodedPath) + u.search);
     } catch {}
-    const reddit =
-      host === 'redd.it'
-        ? p.match(/^\/([a-z0-9]+)\/?$/i)
-        : /^(?:old\.|new\.|np\.)?reddit\.com$/.test(host)
-          ? p.match(/\/comments\/([a-z0-9]+)/i)
-          : null;
-    if (reddit) keys.add('reddit:' + reddit[1].toLowerCase());
-    if (['youtube.com', 'm.youtube.com', 'youtu.be'].includes(host)) {
-      const id =
-        host === 'youtu.be'
-          ? p.split('/')[1]
-          : (u.searchParams.get('v') ?? p.match(/^\/(?:live|shorts|embed)\/([^/]+)/)?.[1]);
-      if (id && /^[\w-]{11}$/.test(id)) keys.add('youtube:' + id);
-    }
-    const status = /^(?:mobile\.)?(?:twitter\.com|x\.com)$/.test(host)
-      ? p.match(/\/status\/(\d+)/)
-      : null;
-    if (status) keys.add('x-status:' + status[1]);
-    const hn = u.searchParams.get('id');
-    if (host === 'news.ycombinator.com' && p === '/item' && hn && /^\d+$/.test(hn))
-      keys.add('hn:' + hn);
+    addPlatformAliases(keys, u, host, p);
     return keys;
   } catch {
     return [];

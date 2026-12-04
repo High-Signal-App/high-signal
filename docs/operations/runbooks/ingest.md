@@ -367,3 +367,45 @@ the owner's disk. The separate `owner-local-only:` identity prevents these
 receipts being consumed as verified remote objects. An operator can decompress
 a local segment to recover its original row values. Remote retirement requires
 its own durable R2 copy and publication checks.
+
+### Remote promotion and citation-aware retirement
+
+The operator libraries have native D1/R2 integration coverage. Production uses
+the owner-local preparation stage. Activating the remote stages requires
+an authoritative account allowance, verified private Standard bucket, a current
+publication corpus, and an exclusive release lease shared by every publisher.
+
+1. Pass a current allocation for storage and monthly operations to
+   `promoteLocalSegments`. It reads the exact staged gzip from the owner's disk,
+   verifies its receipt, uploads with a create-only condition and reads it back.
+   Only a matching R2 response can advance the separate remote ledger. Promotion
+   needs no D1 queries. Ambiguous attempts retain their budget reservation.
+2. Check the schema hash against the operator's reviewed schema and open a
+   retirement window. The maximum window is 30 minutes with one attempt per
+   UTC date and a 4,097-entry changes ceiling. Its observers cover 26
+   publication surfaces plus event/document relationships. Closing the window
+   removes the observers. They stop writing after expiration even if the host
+   loses power. `closeExpiredWindow` verifies the ledger's matching token and
+   each observer before removing a stranded window.
+3. Collect the reviewed external artifacts and archived alias graph under the
+   active release lease. Recheck the deployed build, static edition and private
+   edition pointer. Include published KV/R2 content, static Briefs and editorial
+   history. The collector includes changes since the historical baseline,
+   scans current ID and URL relationships, and follows normalized publication
+   URLs and transitive document links. The scan stops above 1.2 million
+   physical rows or 512 MiB of returned data.
+4. Call `retireNext` only while publication remains serialized. Source values,
+   both event clocks, all document clocks, incoming event links, the complete
+   SQLite catalog and the citation changes watermark are checked in the
+   DELETE statement. A changed watermark requires `inventory.refresh()`.
+   Unknown ID formats and unresolved document relationships stay online.
+5. Before releasing new citations, use `restoreNewCitations` until complete.
+   Recovery verifies the retained local object against its remote checksum
+   and preserves any authoritative current row. A physical rowid conflict,
+   missing proof, missing document parent or lost publication lease stops
+   release. Prior snapshot generations still require their own resolver.
+
+The cross-publisher lease and restoration hook for all archive generations are
+integration requirements. A public marker sampled between D1 statements cannot
+provide mutual exclusion. This module exports no remote command or scheduled
+activation.

@@ -80,33 +80,7 @@ export function validatePromotedSegment(record, packed) {
   return { table: v.table, rows, raw };
 }
 
-export async function promoteLocalSegments({
-  local,
-  remote,
-  directory,
-  bucket,
-  source,
-  accountAdmission,
-  operatorBudget,
-  now = Date.now,
-}) {
-  const stamp = now(),
-    day = new Date(stamp).toISOString().slice(0, 10);
-  const proof = await accountAdmission();
-  verifyAdmission(proof, source, stamp);
-  const localScope =
-    'owner-local-only:' + digest(JSON.stringify([source.databaseId, source.fromEpoch, 'v1']));
-  if (
-    local.prepare('SELECT scope FROM archive_scope WHERE singleton=1').get()?.scope !== localScope
-  )
-    throw new Error('Local archive source differs from the approved database');
-  const remoteScope = digest(
-    JSON.stringify([source.accountId ?? '', source.databaseId, source.bucketName])
-  );
-  initArchiveLedger(remote, remoteScope);
-  remote.exec(
-    'CREATE TABLE IF NOT EXISTS archive_promotion_progress(local_scope TEXT PRIMARY KEY,sequence INTEGER NOT NULL) WITHOUT ROWID'
-  );
+function selectStagedSegments(local, remote, localScope, proof) {
   const prior =
     remote
       .prepare('SELECT sequence FROM archive_promotion_progress WHERE local_scope=?')
@@ -129,6 +103,38 @@ export async function promoteLocalSegments({
     bytes += r.packed_bytes;
     batch.push(r);
   }
+  return { bytes, batch };
+}
+
+export async function promoteLocalSegments(options) {
+  const {
+    local,
+    remote,
+    directory,
+    bucket,
+    source,
+    accountAdmission,
+    operatorBudget,
+    now = Date.now,
+  } = options;
+  const stamp = now(),
+    day = new Date(stamp).toISOString().slice(0, 10);
+  const proof = await accountAdmission();
+  verifyAdmission(proof, source, stamp);
+  const localScope =
+    'owner-local-only:' + digest(JSON.stringify([source.databaseId, source.fromEpoch, 'v1']));
+  if (
+    local.prepare('SELECT scope FROM archive_scope WHERE singleton=1').get()?.scope !== localScope
+  )
+    throw new Error('Local archive source differs from the approved database');
+  const remoteScope = digest(
+    JSON.stringify([source.accountId ?? '', source.databaseId, source.bucketName])
+  );
+  initArchiveLedger(remote, remoteScope);
+  remote.exec(
+    'CREATE TABLE IF NOT EXISTS archive_promotion_progress(local_scope TEXT PRIMARY KEY,sequence INTEGER NOT NULL) WITHOUT ROWID'
+  );
+  const { bytes, batch } = selectStagedSegments(local, remote, localScope, proof);
   if (!batch.length) return { promoted: 0, bytes: 0 };
   const reservation = reserveArchiveBudget(
     remote,

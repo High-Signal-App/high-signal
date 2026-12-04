@@ -17,9 +17,9 @@ import {
 } from './rolling-raw-retirement.mjs';
 import { collectPublicationInventory, referenceFields } from './rolling-raw-publications.mjs';
 
-const require = createRequire(new URL('../workers/api/package.json', import.meta.url));
+const api = createRequire(new URL('../workers/api/package.json', import.meta.url));
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
-  require.resolve('wrangler/package.json')
+  api.resolve('wrangler/package.json')
 )('miniflare');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const quote = (s) => '"' + s + '"';
