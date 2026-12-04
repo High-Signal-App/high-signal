@@ -75,6 +75,13 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Record the verified edition for the API clock
+        if: steps.verify.outcome == 'success'
+        continue-on-error: true
+        run: node scripts/record-static-brief-day.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Restore the previous edition if publication fails
         if: ${{ failure() && steps.previous.outputs.version != '' && (steps.deployment.outcome == 'failure' || steps.verify.outcome == 'failure') }}
         env:
