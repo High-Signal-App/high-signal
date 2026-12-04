@@ -26,23 +26,28 @@ export function normalizeWebRoute(pathname) {
   return null;
 }
 
+function webRouteObservation(request, response, env) {
+  const status = response?.status ?? 500;
+  const measure = env.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
+  if (response?.headers.has('x-high-signal-guard') || (!measure && status < 500))
+    return { endpoint: null, failure: null, status };
+  const route = normalizeWebRoute(new URL(request.url).pathname);
+  return {
+    endpoint: measure ? route : null,
+    failure: status >= 500 && shouldReportFailure(route) ? route : null,
+    status,
+  };
+}
+
 export function observeWebRequest(request, response, startedAt, env, ctx, cacheSummary = null) {
   const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
   const summary = diagnostics ? summarizeTraffic(request) : null;
   const cache = diagnostics ? cacheSummaryProps(cacheSummary) : null;
-  // Rejected bursts still enter the bounded traffic summary. Do not turn
-  // every cheap rejection into another Worker invocation and D1 write.
-  const status = response?.status ?? 500;
-  const endpointTelemetry = env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
-  const route =
-    (endpointTelemetry || status >= 500) && !response?.headers.has('x-high-signal-guard')
-      ? normalizeWebRoute(new URL(request.url).pathname)
-      : null;
   const key =
     typeof env?.APP_HEALTH_INGEST_KEY === 'string' ? env.APP_HEALTH_INGEST_KEY.trim() : '';
   if (!key) return;
-  const failure = status >= 500 && shouldReportFailure(route);
-  if (!(endpointTelemetry && route) && !summary && !cache && !failure) return;
+  const { endpoint, failure, status } = webRouteObservation(request, response, env);
+  if (!endpoint && !summary && !cache && !failure) return;
   try {
     const client = buffer.client(env, {
       key,
@@ -56,12 +61,13 @@ export function observeWebRequest(request, response, startedAt, env, ctx, cacheS
       requestTimeoutMs: 1000,
       disableTimer: true,
     });
-    if (failure) client.log('request.failed', { level: 'error', props: { route, status } });
-    if (endpointTelemetry && route)
+    if (failure)
+      client.log('request.failed', { level: 'error', props: { route: failure, status } });
+    if (endpoint)
       client.record({
         method: request.method,
-        route,
-        status_code: response?.status || 500,
+        route: endpoint,
+        status_code: status,
         duration_ms: Math.max(0, Math.round(Date.now() - startedAt)),
       });
     if (summary)
