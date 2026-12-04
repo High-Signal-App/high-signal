@@ -8,12 +8,22 @@ for (const { day, brief } of entries) {
   const source = brief.publishStatus === 'pending' ? { ...brief, generatedAt: null } : brief;
   const canonical = JSON.stringify(source, (_key, value) =>
     value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]])
+        )
       : value
   );
   const sha256 = createHash('sha256').update(canonical).digest('hex');
   console.log(
     'edition-checksum-v1 ' +
-      JSON.stringify({ editionDay, day, region: brief.region, generatedAt: source.generatedAt, sha256 })
+      JSON.stringify({
+        editionDay,
+        day,
+        region: brief.region,
+        generatedAt: source.generatedAt,
+        sha256,
+      })
   );
 }
