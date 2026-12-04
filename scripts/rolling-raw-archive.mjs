@@ -25,14 +25,14 @@ const digest = (v) => createHash('sha256').update(v).digest('hex');
 const WEEK = 7 * 24 * 60 * 60;
 const MAX_SEGMENT = 8 * 1024 * 1024;
 
-function init(ledger, scope) {
+export function initArchiveLedger(ledger, scope) {
   if (typeof scope !== 'string' || scope.length < 1)
-    throw Error('Pin the ledger to a database and bucket');
+    throw new Error('Pin the ledger to a database and bucket');
   const app = ledger.prepare('PRAGMA application_id').get().application_id;
   const expected = 0x48535241;
   if (app !== expected) {
     if (app !== 0 || ledger.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get())
-      throw Error('Use a dedicated archive ledger');
+      throw new Error('Use a dedicated archive ledger');
     ledger.exec('PRAGMA application_id=1213420097');
   }
   ledger.exec(`
@@ -58,19 +58,19 @@ function init(ledger, scope) {
   `);
   ledger.prepare('INSERT OR IGNORE INTO archive_scope VALUES (1,?)').run(scope);
   if (ledger.prepare('SELECT scope FROM archive_scope WHERE singleton=1').get().scope !== scope)
-    throw Error('Ledger belongs to different storage');
+    throw new Error('Ledger belongs to different storage');
 }
 
 async function verifyObject(bucket, key, packedHash, packedBytes, expected) {
   const object = await bucket.get(key);
   if (!object || object.size !== packedBytes || packedBytes > MAX_SEGMENT) {
-    throw Error('Archive object missing or outside its byte bound');
+    throw new Error('Archive object missing or outside its byte bound');
   }
   const bytes = new Uint8Array(packedBytes);
   let position = 0;
   for await (const part of object.body) {
     if (position + part.byteLength > packedBytes)
-      throw Error('Stored body exceeds its declared size');
+      throw new Error('Stored body exceeds its declared size');
     bytes.set(part, position);
     position += part.byteLength;
   }
@@ -79,7 +79,7 @@ async function verifyObject(bucket, key, packedHash, packedBytes, expected) {
     digest(bytes) !== packedHash ||
     !gunzipSync(bytes, { maxOutputLength: MAX_SEGMENT }).equals(expected)
   ) {
-    throw Error('Private archive readback mismatch');
+    throw new Error('Private archive readback mismatch');
   }
 }
 
@@ -94,11 +94,12 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
       linkedDocumentUrls: rows.map((r) => r.linkedDocumentUrl),
     })
   );
-  if (raw.length > MAX_SEGMENT) throw Error('Archive page too large; retry with a smaller page');
+  if (raw.length > MAX_SEGMENT)
+    throw new Error('Archive page too large; retry with a smaller page');
   const packed = gzipSync(raw),
     hash = digest(packed);
   if (packed.length > MAX_SEGMENT || packed.length > remainingBytes)
-    throw Error('Compressed archive page too large');
+    throw new Error('Compressed archive page too large');
   const key = `v2/segments/${feed}/${hash}.json.gz`;
   // The same bytes can already exist after a crash between R2 and the local commit.
   await bucket.put(key, packed, { onlyIf: { etagDoesNotMatch: '*' } });
@@ -113,7 +114,7 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
   return packed.length;
 }
 
-async function collectPage(db, ledger, feed, phase, columns, cutoff, limit) {
+async function collectPage(db, ledger, feed, phase, columns, cutoff, limit, fromEpoch) {
   const { clock, tie, index } = tables[feed];
   const body = ['rowid', ...columns].map((c) => `"${feed}"."${c}"`).join(',');
   const fields =
@@ -128,8 +129,10 @@ async function collectPage(db, ledger, feed, phase, columns, cutoff, limit) {
       .map((r) => r.id);
     if (!keys.length) return [];
     const rows = await db
-      .prepare(`SELECT ${fields} FROM ${feed} WHERE id IN (SELECT value FROM json_each(?))`)
-      .bind(JSON.stringify(keys))
+      .prepare(
+        `SELECT ${fields} FROM ${feed} WHERE id IN (SELECT value FROM json_each(?)) AND "${clock}">=?`
+      )
+      .bind(JSON.stringify(keys), fromEpoch)
       .raw();
     const clear = ledger.prepare('DELETE FROM archive_deferred WHERE feed=? AND id=?');
     for (const id of keys) clear.run(feed, id);
@@ -140,9 +143,16 @@ async function collectPage(db, ledger, feed, phase, columns, cutoff, limit) {
     .get(feed, phase);
   const cursor = start ? `AND ("${clock}","${tie}") > (?,?)` : '';
   const stmt =
-    db.prepare(`SELECT ${fields} FROM ${feed} INDEXED BY "${index}" WHERE "${clock}" < ? ${cursor}
+    db.prepare(`SELECT ${fields} FROM ${feed} INDEXED BY "${index}" WHERE "${clock}" >= ? AND "${clock}" < ? ${cursor}
     ORDER BY "${clock}", "${tie}" LIMIT ?`);
-  const rows = await stmt.bind(cutoff, ...(start ? [start.epoch, start.tie] : []), limit).raw();
+  const rows = await stmt
+    .bind(
+      Math.max(fromEpoch, start?.epoch ?? fromEpoch),
+      cutoff,
+      ...(start ? [start.epoch, start.tie] : []),
+      limit
+    )
+    .raw();
   if (rows.length) {
     const last = rows.at(-1);
     ledger
@@ -164,30 +174,30 @@ async function archivePage(ctx, feed, phase, columns, limit) {
   // The caller owns this local ledger. A write transaction serializes any second runner.
   ledger.exec('BEGIN IMMEDIATE');
   try {
-    const page = await collectPage(db, ledger, feed, phase, columns, cutoff, limit);
+    const page = await collectPage(db, ledger, feed, phase, columns, cutoff, limit, ctx.fromEpoch);
     const prior = ledger.prepare('SELECT revision FROM archive_rows WHERE feed=? AND id=?');
     const defer = ledger.prepare('INSERT OR REPLACE INTO archive_deferred VALUES(?,?,?)');
     const batch = [];
     for (const values of page) {
       const linkedDocumentUrl = feed === 'events' ? values.pop() : null;
       if (linkedDocumentUrl !== null && typeof linkedDocumentUrl !== 'string')
-        throw Error('Invalid linked proof URL');
+        throw new Error('Invalid linked proof URL');
       // Both raw tables contain SQLite text, integral timestamps/keys and NULLs.
       // A new storage class needs an explicit lossless encoding before archival.
       if (
         values.length !== columns.length + 1 ||
         values.some((v) => v !== null && typeof v !== 'string' && !Number.isSafeInteger(v))
       ) {
-        throw Error('Unrepresentable source row');
+        throw new Error('Unrepresentable source row');
       }
       const id = values[columns.indexOf('id') + 1];
       if (typeof id !== 'string' || !Number.isSafeInteger(values[0]))
-        throw Error('Invalid archive identity');
+        throw new Error('Invalid archive identity');
       const dates = tables[feed].dates
         .map((c) => values[columns.indexOf(c) + 1])
         .filter((v) => v !== null);
       if (!dates.length || dates.some((d) => !Number.isSafeInteger(d)))
-        throw Error('Invalid archive timestamp');
+        throw new Error('Invalid archive timestamp');
       const latest = Math.max(...dates);
       if (latest >= cutoff) {
         defer.run(feed, id, latest + 1);
@@ -230,9 +240,9 @@ export function nextRetirementBatch(ledger) {
     entry.packed.length > MAX_SEGMENT ||
     digest(entry.packed) !== entry.packed_sha
   )
-    throw Error('Queued archive checksum mismatch');
+    throw new Error('Queued archive checksum mismatch');
   const decoded = gunzipSync(entry.packed, { maxOutputLength: MAX_SEGMENT });
-  if (decoded.length !== entry.raw_bytes) throw Error('Queued archive length mismatch');
+  if (decoded.length !== entry.raw_bytes) throw new Error('Queued archive length mismatch');
   const segment = JSON.parse(decoded);
   if (
     segment.version !== 2 ||
@@ -240,7 +250,7 @@ export function nextRetirementBatch(ledger) {
     segment.columns[0] !== 'rowid' ||
     segment.rows.length !== segment.linkedDocumentUrls.length
   )
-    throw Error('Invalid queued segment');
+    throw new Error('Invalid queued segment');
   const current = ledger.prepare(
     'SELECT revision,object_key,slot FROM archive_rows WHERE feed=? AND id=?'
   );
@@ -254,7 +264,7 @@ export function nextRetirementBatch(ledger) {
       digest(JSON.stringify([segment.columns.slice(1), values, linkedDocumentUrl])) !==
       latest.revision
     )
-      throw Error('Queued row revision mismatch');
+      throw new Error('Queued row revision mismatch');
     rows.push({
       row,
       linkedDocumentUrl,
@@ -270,7 +280,7 @@ export function acknowledgeRetirementBatch(ledger, batch) {
     .prepare(`DELETE FROM archive_outbox WHERE sequence=? AND object_key=?
     AND sequence=(SELECT min(sequence) FROM archive_outbox)`)
     .run(batch.sequence, batch.objectKey);
-  if (changed.changes !== 1) throw Error('Archive receipt is stale or out of order');
+  if (changed.changes !== 1) throw new Error('Archive receipt is stale or out of order');
 }
 
 /** Each feed uses a forward indexed cursor, a deferred queue, and an independently bounded repair sweep. */
@@ -279,6 +289,7 @@ export async function archiveRollingHistory({
   bucket,
   ledger,
   scope,
+  fromEpoch = Number.MIN_SAFE_INTEGER,
   maxPackedBytes = 16 * 1024 * 1024,
   now = Date.now(),
   pageSize = 128,
@@ -292,14 +303,15 @@ export async function archiveRollingHistory({
     pages < 1 ||
     pages > 100
   )
-    throw Error('Use 1–128 rows/page and 1–100 forward pages per feed');
+    throw new Error('Use 1–128 rows/page and 1–100 forward pages per feed');
   if (
     !Number.isSafeInteger(maxPackedBytes) ||
     maxPackedBytes < 1 ||
     maxPackedBytes > 128 * 1024 * 1024
   )
-    throw Error('Invalid run byte budget');
-  init(ledger, scope);
+    throw new Error('Invalid run byte budget');
+  if (!Number.isSafeInteger(fromEpoch)) throw new Error('Invalid archive start epoch');
+  initArchiveLedger(ledger, scope);
   const cutoff = Math.floor(now / 1000) - WEEK;
   const total = { examined: 0, archived: 0, segments: 0, packedBytes: 0 };
   for (const [feed, policy] of Object.entries(tables)) {
@@ -310,12 +322,19 @@ export async function archiveRollingHistory({
       columns.some((c) => !FIELD.test(c)) ||
       !['id', ...policy.dates].every((c) => columns.includes(c))
     )
-      throw Error('Unsupported raw feed schema');
+      throw new Error('Unsupported raw feed schema');
     for (const phase of ['due', 'forward', 'repair']) {
       const budgets = phase === 'forward' ? pages : 1;
       for (let i = 0; i < budgets; i++) {
         const result = await archivePage(
-          { db, ledger, bucket, cutoff, remainingBytes: maxPackedBytes - total.packedBytes },
+          {
+            db,
+            ledger,
+            bucket,
+            cutoff,
+            fromEpoch,
+            remainingBytes: maxPackedBytes - total.packedBytes,
+          },
           feed,
           phase,
           columns,
@@ -333,5 +352,5 @@ export async function archiveRollingHistory({
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  await runArchiveCli(archiveRollingHistory, init);
+  await runArchiveCli(archiveRollingHistory, initArchiveLedger);
 }

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { captureLocal, meteredReadOnly } from './rolling-raw-local-capture.mjs';
 import { gunzipSync } from 'node:zlib';
 import {
   archiveRollingHistory,
@@ -177,13 +181,82 @@ test('unsettled attempts consume storage and monthly R2 allocations even across 
     const bounds = { storage: 250, monthlyA: 2, monthlyB: 3 };
     const reserve = (month, bytes, a, b) =>
       reserveArchiveBudget(ledger, month, { bytes, a, b }, bounds);
-    reserve('2026-11', 100, 1, 1);
-    assert.throws(() => reserve('2026-11', 10, 2, 1), /exhausted/);
-    assert.throws(() => reserve('2026-11', 10, 1, 3), /exhausted/);
-    reserve('2026-12', 120, 2, 2);
-    assert.throws(() => reserve('2027-01', 31, 1, 1), /exhausted/);
+    reserve('2026-11-01', 100, 1, 1);
+    assert.throws(() => reserve('2026-11-01', 1, 1, 1), /Daily archive slot exhausted/);
+    assert.throws(() => reserve('2026-11-02', 10, 2, 1), /exhausted/);
+    assert.throws(() => reserve('2026-11-02', 10, 1, 3), /exhausted/);
+    reserve('2026-12-01', 120, 2, 2);
+    assert.throws(() => reserve('2027-01-01', 31, 1, 1), /exhausted/);
     assert.equal(ledger.prepare('SELECT sum(bytes) n FROM archive_budget_runs').get().n, 220);
   } finally {
     ledger.close();
+  }
+});
+
+test('owner-local capture preserves the disjoint clock boundary and uses no remote writes', async () => {
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: 'export default {fetch(){return new Response()}}',
+      compatibilityDate: '2026-04-25',
+      d1Databases: ['DB'],
+    })
+  );
+  const ledger = new DatabaseSync(':memory:');
+  const dir = mkdtempSync(join(tmpdir(), 'high-signal-local-preparation-'));
+  try {
+    const db = await mf.getD1Database('DB'),
+      day = new Date(now).toISOString().slice(0, 10);
+    await db
+      .prepare(
+        'CREATE TABLE events(id TEXT PRIMARY KEY,source TEXT,source_url TEXT,published_at INTEGER,ingested_at INTEGER,raw_hash TEXT,source_document_id TEXT)'
+      )
+      .run();
+    await db
+      .prepare(
+        'CREATE TABLE source_documents(id TEXT PRIMARY KEY,created_at INTEGER,fetched_at INTEGER,published_at INTEGER,canonical_url TEXT)'
+      )
+      .run();
+    await db.batch([
+      db.prepare('CREATE INDEX events_ingested_at_idx ON events(ingested_at,id)'),
+      db.prepare('CREATE INDEX source_documents_fetched_idx ON source_documents(fetched_at)'),
+    ]);
+    for (const [id, t, pub] of [
+      ['past', cutoff - 3, 1],
+      ['edge', cutoff - 2, 1],
+      ['today', cutoff, 1],
+      ['new-publication', cutoff - 1, cutoff],
+    ])
+      await db
+        .prepare(
+          'INSERT INTO events(id,source,source_url,published_at,ingested_at,raw_hash) VALUES (?,?,?,?,?,?)'
+        )
+        .bind(id, 'fixture', 'https://e.test/' + id, pub, t, id)
+        .run();
+    const opts = {
+      db,
+      ledger,
+      objects: dir,
+      fromEpoch: cutoff - 2,
+      day,
+      now,
+      scope: 'owner-local-only:fixture',
+    };
+    const r = await captureLocal(opts);
+    assert.equal(r.archived, 1);
+    assert.equal(r.cloudD1Writes, 0);
+    assert.equal(r.cloudR2Operations, 0);
+    assert(r.reads > 0 && r.reads < 1024);
+    const file = ledger.prepare('SELECT object_key FROM local_staged').get().object_key;
+    const pack = JSON.parse(gunzipSync(readFileSync(join(dir, file))));
+    assert.equal(pack.rows[0][pack.columns.indexOf('id')], 'edge');
+    assert.equal(ledger.prepare('SELECT count(*) n FROM archive_outbox').get().n, 0);
+    assert.equal((await captureLocal(opts)).mode, 'already-ran');
+    assert.equal((await db.prepare('SELECT count(*) n FROM events').first()).n, 4);
+    const meter = meteredReadOnly(db, { reads: 0, statements: 0 });
+    assert.throws(() => meter.prepare('DELETE FROM events'), /read queries/);
+  } finally {
+    ledger.close();
+    await mf.dispose();
   }
 });

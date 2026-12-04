@@ -8,16 +8,41 @@ import { pathToFileURL } from 'node:url';
 
 function positive(raw, fallback, max, label) {
   const n = Number(raw ?? fallback);
-  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw Error('Invalid ' + label);
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw new Error('Invalid ' + label);
   return n;
 }
 
-export function reserveArchiveBudget(ledger, month, requested, { storage, monthlyA, monthlyB }) {
+const REMOTE_MAX_BYTES = 200_000_000;
+const REMOTE_DAILY_BYTES = 16 * 1024 * 1024;
+const REMOTE_DAILY_OPERATIONS = 132;
+export function reserveArchiveBudget(ledger, day, requested, { storage, monthlyA, monthlyB }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('UTC reservation date required');
+  const month = day.slice(0, 7);
+  if (
+    ![requested.bytes, requested.a, requested.b, storage, monthlyA, monthlyB].every(
+      (n) => Number.isSafeInteger(n) && n > 0
+    )
+  )
+    throw new Error('Invalid reservation');
+  if (
+    requested.bytes > REMOTE_DAILY_BYTES ||
+    requested.a > REMOTE_DAILY_OPERATIONS ||
+    requested.b > REMOTE_DAILY_OPERATIONS ||
+    storage > REMOTE_MAX_BYTES
+  )
+    throw new Error('Archive allocation exceeds the configured daily or lifetime ceiling');
   ledger.exec(`CREATE TABLE IF NOT EXISTS archive_budget_runs (
     id INTEGER PRIMARY KEY, month TEXT NOT NULL, bytes INTEGER NOT NULL, class_a INTEGER NOT NULL,
     class_b INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0)`);
+  ledger.exec(
+    'CREATE TABLE IF NOT EXISTS archive_reserved_days(day TEXT PRIMARY KEY) WITHOUT ROWID'
+  );
   ledger.exec('BEGIN IMMEDIATE');
   try {
+    // A failed or ambiguous provider request still consumes the day's slot.
+    // The slot and lifetime/monthly reservation are committed together.
+    if (!ledger.prepare('INSERT OR IGNORE INTO archive_reserved_days VALUES (?)').run(day).changes)
+      throw new Error('Daily archive slot exhausted');
     const usage = ledger
       .prepare(`SELECT coalesce(sum(bytes),0) bytes,
       coalesce(sum(CASE WHEN month=? THEN class_a ELSE 0 END),0) a,
@@ -28,7 +53,7 @@ export function reserveArchiveBudget(ledger, month, requested, { storage, monthl
       usage.a + requested.a > monthlyA ||
       usage.b + requested.b > monthlyB
     )
-      throw Error('Allocated storage or monthly request budget exhausted before capture');
+      throw new Error('Allocated storage or monthly request budget exhausted before capture');
     const id = ledger
       .prepare('INSERT INTO archive_budget_runs(month,bytes,class_a,class_b) VALUES(?,?,?,?)')
       .run(month, requested.bytes, requested.a, requested.b).lastInsertRowid;
@@ -48,7 +73,7 @@ function localFeed(events, documents) {
       ['document_source', documents],
     ]) {
       if (!source || !statSync(source).isFile())
-        throw Error('Dry-run requires both existing private SQLite snapshots');
+        throw new Error('Dry-run requires both existing private SQLite snapshots');
       const uri = pathToFileURL(resolve(source));
       uri.searchParams.set('mode', 'ro');
       uri.searchParams.set('immutable', '1');
@@ -80,7 +105,7 @@ async function simulate(values, opts, capture, init) {
     const scope = 'local-simulation';
     init(ledger, scope);
     const now = values['as-of'] ? Date.parse(values['as-of']) : Date.now();
-    if (!Number.isFinite(now)) throw Error('Invalid --as-of time');
+    if (!Number.isFinite(now)) throw new Error('Invalid --as-of time');
     // A local daily simulation starts at the beginning of the one-day window
     // that just aged out. Real capture always resumes its durable checkpoints.
     const floor = Math.floor(now / 1000) - 8 * 86400;
@@ -115,14 +140,15 @@ async function simulate(values, opts, capture, init) {
 }
 
 async function apply(values, opts, capture, init) {
-  if (!values.config || !values.ledger) throw Error('Remote capture needs --config and --ledger');
+  if (!values.config || !values.ledger)
+    throw new Error('Remote capture needs --config and --ledger');
   if (values['events-snapshot'] || values['documents-snapshot'] || values['as-of'])
-    throw Error('Simulation inputs cannot be used for remote capture');
+    throw new Error('Simulation inputs cannot be used for remote capture');
   const budgets = {
     storage: positive(
       values['storage-budget-bytes'],
       null,
-      10_000_000_000,
+      REMOTE_MAX_BYTES,
       'allocated storage budget'
     ),
     monthlyA: positive(values['monthly-class-a'], null, 1_000_000, 'monthly Class A allocation'),
@@ -137,7 +163,7 @@ async function apply(values, opts, capture, init) {
     source.remote !== true ||
     archive.remote !== true
   )
-    throw Error('Provide explicit remote DB and private RAW_HISTORY bindings');
+    throw new Error('Provide explicit remote DB and private RAW_HISTORY bindings');
   process.umask(0o077);
   const scope = createHash('sha256')
     .update(JSON.stringify([config.account_id ?? '', source.database_id, archive.bucket_name]))
@@ -147,10 +173,10 @@ async function apply(values, opts, capture, init) {
     init(ledger, scope);
     chmodSync(values.ledger, 0o600);
     const operations = 2 * (opts.pages + 2);
-    const month = new Date().toISOString().slice(0, 7);
+    const day = new Date().toISOString().slice(0, 10);
     const run = reserveArchiveBudget(
       ledger,
-      month,
+      day,
       { bytes: opts.maxPackedBytes, a: operations, b: operations },
       budgets
     );
@@ -160,7 +186,7 @@ async function apply(values, opts, capture, init) {
       persist: false,
     });
     try {
-      if (!proxy.env.DB || !proxy.env.RAW_HISTORY) throw Error('Missing provider bindings');
+      if (!proxy.env.DB || !proxy.env.RAW_HISTORY) throw new Error('Missing provider bindings');
       const result = await capture({
         ...opts,
         db: proxy.env.DB,
