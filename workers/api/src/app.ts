@@ -26,6 +26,7 @@ export type Env = {
   API_BASE?: string;
   BRIEF_CACHE?: KVNamespace;
   GITHUB_WORKFLOW_TOKEN?: string;
+  LOCAL_ATTENTION_HANDOFF?: string;
   TURNSTILE_HOSTNAMES?: string;
   TURNSTILE_SECRET?: string;
   APP_HEALTH_INGEST_KEY?: string;

@@ -25,8 +25,10 @@ const ORDER = ['ranked', 'rolling', 'today', 'rising', 'rising_today', 'situatio
 
 async function applySlot(database: DatabaseSync, observations: Observation[], comparison: boolean) {
   const slot = observations[0].slot;
+  const gap = database.prepare('SELECT feeds FROM local_attention_gaps WHERE slot=?').get(slot);
+  const partial = comparison || (gap && Number(gap.feeds) === observations.length);
   if (
-    (!comparison && observations.length !== ORDER.length) ||
+    (!partial && observations.length !== ORDER.length) ||
     new Set(observations.map((row) => row.feed.feedKind ?? row.feed.feedKey)).size !==
       observations.length ||
     observations.some((row, i) => {
@@ -40,7 +42,7 @@ async function applySlot(database: DatabaseSync, observations: Observation[], co
         row.feed.retrievedAt !== row.retrievedAt ||
         !Number.isFinite(timestamp) ||
         Math.floor(timestamp / 1800000) * 1800 !== slot ||
-        (!comparison && feed !== ORDER[i])
+        (!partial && feed !== ORDER[i])
       );
     })
   )
@@ -51,8 +53,14 @@ async function applySlot(database: DatabaseSync, observations: Observation[], co
   if (prior && prior.digest !== digest) throw new Error(`Input changed for slot ${slot}`);
   if (prior) return;
   const latest = database.prepare('SELECT MAX(slot) AS slot FROM local_attention_slots').get();
-  if (!comparison && latest?.slot != null && Number(latest.slot) + 1800 !== slot)
-    throw new Error(`Gap in local observations before ${slot}`);
+  if (!comparison && latest?.slot != null && Number(latest.slot) + 1800 !== slot) {
+    const missing = (slot - Number(latest.slot)) / 1800 - 1;
+    const recorded = database
+      .prepare('SELECT count(*) AS count FROM local_attention_gaps WHERE slot>? AND slot<?')
+      .get(latest.slot, slot);
+    if (missing < 0 || Number(recorded?.count) !== missing)
+      throw new Error(`Unrecorded gap before ${slot}`);
+  }
 
   const db = localAttentionBinding(database);
   const realNow = Date.now;
@@ -128,6 +136,7 @@ async function main() {
     database.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000');
     database.function('unixepoch', () => Math.floor(Date.now() / 1000));
     database.exec(`CREATE TABLE IF NOT EXISTS local_attention_slots(slot INTEGER PRIMARY KEY,digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS local_attention_gaps(slot INTEGER PRIMARY KEY,feeds INTEGER NOT NULL,recorded_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS local_attention_requests(slot INTEGER NOT NULL, provider TEXT NOT NULL,
         source_id TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(slot,provider,source_id));`);
     if (values.comparison)
@@ -143,10 +152,15 @@ async function main() {
     const ahead = database.prepare('SELECT MAX(slot) AS slot FROM local_attention_slots').get();
     if (ahead?.slot != null && Number(ahead.slot) * 1000 >= cutoff)
       throw new Error('Projection extends past edition cutoff');
-    verification = verificationPath ? new DatabaseSync(verificationPath, { readOnly: true }) : undefined;
-    const applyVerifications = verification ? replayVerifications(verification, database) : undefined;
+    verification = verificationPath
+      ? new DatabaseSync(verificationPath, { readOnly: true })
+      : undefined;
+    const applyVerifications = verification
+      ? replayVerifications(verification, database)
+      : undefined;
     const compareSlot = async (rows: Observation[]) => {
-      if (applyVerifications) await applyVerifications(Math.min(...rows.map((row) => Date.parse(row.retrievedAt))));
+      if (applyVerifications)
+        await applyVerifications(Math.min(...rows.map((row) => Date.parse(row.retrievedAt))));
       await applySlot(database, rows, values.comparison ?? false);
     };
     let group: Observation[] = [];

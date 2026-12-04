@@ -5,10 +5,17 @@ import { localAttentionBinding } from '../local-attention-db';
 
 type Operation = { seq: number; slot: number; path: string; body: string; recorded_at: number };
 
-const allowed = new Set(['/events', '/sync', '/digg/verification-results', '/mts/verification-results']);
+const allowed = new Set([
+  '/events',
+  '/sync',
+  '/digg/verification-results',
+  '/mts/verification-results',
+]);
 
 function signature(row: Operation) {
-  return createHash('sha256').update(JSON.stringify([row.seq, row.slot, row.path, row.body, row.recorded_at])).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify([row.seq, row.slot, row.path, row.body, row.recorded_at]))
+    .digest('hex');
 }
 
 // Read the journal of the independent local verifier. The comparison database
@@ -19,7 +26,11 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
     throw new Error('The local verification journal is not ready');
   target.exec(`CREATE TABLE IF NOT EXISTS local_attention_compare_journal(
     seq INTEGER PRIMARY KEY, recorded_at INTEGER NOT NULL, digest TEXT NOT NULL)`);
-  const latest = target.prepare('SELECT seq, recorded_at, digest FROM local_attention_compare_journal ORDER BY seq DESC LIMIT 1').get();
+  const latest = target
+    .prepare(
+      'SELECT seq, recorded_at, digest FROM local_attention_compare_journal ORDER BY seq DESC LIMIT 1'
+    )
+    .get();
   let seq = Number(latest?.seq ?? 0);
   let time = Number(latest?.recorded_at ?? 0);
   if (latest) {
@@ -27,7 +38,9 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
     if (!event || signature(event as Operation) !== latest.digest)
       throw new Error('Local verifier journal changed after a comparison checkpoint');
   }
-  const bySequence = source.prepare('SELECT * FROM local_attention_journal WHERE seq>? ORDER BY seq');
+  const bySequence = source.prepare(
+    'SELECT * FROM local_attention_journal WHERE seq>? ORDER BY seq'
+  );
   const existsSlot = target.prepare('SELECT 1 FROM local_attention_slots WHERE slot=?');
   const record = target.prepare('INSERT INTO local_attention_compare_journal VALUES(?,?,?)');
   const binding = localAttentionBinding(target);
@@ -39,17 +52,26 @@ export function replayVerifications(source: DatabaseSync, target: DatabaseSync) 
         throw new Error('Local verification journal has a gap or out-of-order clock');
       if (row.recorded_at >= beforeMs) break;
       if (!allowed.has(row.path) || !existsSlot.get(row.slot))
-        throw new Error('Local verification operation lacks a supported path or a locally observed slot');
+        throw new Error(
+          'Local verification operation lacks a supported path or a locally observed slot'
+        );
       const realNow = Date.now;
       target.exec('BEGIN IMMEDIATE');
       try {
         Date.now = () => row.recorded_at;
         const response = await adminRoute.request(
           row.path,
-          { method: 'POST', body: row.body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } },
+          {
+            method: 'POST',
+            body: row.body,
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          },
           { DB: binding, ADMIN_TOKEN: token }
         );
-        if (!response.ok) throw new Error(`Local verification replay failed at sequence ${row.seq} (${response.status})`);
+        if (!response.ok)
+          throw new Error(
+            `Local verification replay failed at sequence ${row.seq} (${response.status})`
+          );
         record.run(row.seq, row.recorded_at, signature(row));
         target.exec('COMMIT');
         seq = row.seq;

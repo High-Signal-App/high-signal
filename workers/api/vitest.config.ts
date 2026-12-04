@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['src/**/__tests__/**/*.test.ts'],
+    include: ['src/**/__tests__/**/*.test.{ts,mjs}'],
     alias: {
       // `cloudflare:email` is a workerd-only virtual module; stub it so suites
       // that transitively import the email/delivery route can load under node.

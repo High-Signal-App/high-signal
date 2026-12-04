@@ -1,6 +1,7 @@
 """Prepare the daily current-state and verified-article handoff. All preparation is read-only."""
 
 import argparse
+import base64
 from collections import Counter
 import datetime as dt
 import gzip
@@ -9,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import time
 from zoneinfo import ZoneInfo
 
 
@@ -89,7 +92,8 @@ def qualified_days(state, through):
                 )
             )
             or not all(
-                window.get("covered") is True for window in record["windows"].values()
+                window.get("covered") is True and window.get("observations", 0) > 0
+                for window in record["windows"].values()
             )
         ):
             raise ValueError(f"Edition {day} is unqualified")
@@ -99,8 +103,31 @@ def qualified_days(state, through):
 def prepare(before, after, start, end):
     if exists(after, "local_attention_comparison_only"):
         raise ValueError("Comparison-only projections cannot be transferred")
+    if (
+        before.execute("SELECT * FROM local_attention_seed").fetchone()
+        != after.execute("SELECT * FROM local_attention_seed").fetchone()
+    ):
+        raise ValueError("Both checkpoints must descend from the same immutable seed")
     if not exists(after, "local_attention_slots"):
         raise ValueError("No local observations")
+    if (
+        not exists(before, "local_attention_slots")
+        or before.execute("SELECT MAX(slot) FROM local_attention_slots").fetchone()[0]
+        != start - 1800
+        or after.execute("SELECT MAX(slot) FROM local_attention_slots").fetchone()[0]
+        != end - 1800
+    ):
+        raise ValueError(
+            "Supply frozen checkpoints immediately before and after this exact UTC day"
+        )
+    if (
+        exists(after, "local_attention_gaps")
+        and after.execute(
+            "SELECT 1 FROM local_attention_gaps WHERE slot>=? AND slot<? LIMIT 1",
+            (start - 43200, end),
+        ).fetchone()
+    ):
+        raise ValueError("Recent observations have a recorded gap")
     slots = [
         row[0]
         for row in after.execute(
@@ -117,7 +144,7 @@ def prepare(before, after, start, end):
     if exists(after, "local_attention_verifications"):
         pending = after.execute(
             """SELECT count(*) FROM local_attention_requests r LEFT JOIN local_attention_verifications v USING(slot,provider,source_id)
-          WHERE r.slot>=? AND r.slot<? AND (v.result IS NULL OR json_extract(v.result,'$.status')='failed')""",
+          WHERE r.slot>=? AND r.slot<? AND (v.result IS NULL OR COALESCE(json_extract(v.result,'$.status'),'') NOT IN ('verified_candidate','insufficient_evidence'))""",
             (start, end),
         ).fetchone()[0]
     ops = list(changes(before, after, start, end))
@@ -145,6 +172,55 @@ def prepare(before, after, start, end):
     }
 
 
+def stage(encoded, digest, expiry):
+    # The normal Wrangler OAuth session can insert private handoff parts. Neither the
+    # GitHub dispatch nor workflow logs contain sources or Cloudflare credentials.
+    base = [
+        "pnpm",
+        "--filter",
+        "@high-signal/web",
+        "exec",
+        "wrangler",
+        "--config",
+        "../../workers/api/wrangler.toml",
+        "d1",
+        "execute",
+        "high-signal-db",
+        "--remote",
+        "--json",
+        "--command",
+    ]
+
+    def run(sql):
+        proc = subprocess.run([*base, sql], capture_output=True)
+        if proc.returncode or not json.loads(proc.stdout)[0]["success"]:
+            raise RuntimeError(
+                "Private D1 staging failed; retry the same dated handoff"
+            )
+
+    run("DELETE FROM attention_handoff_parts WHERE expires_at<=unixepoch()")
+    for part, offset in enumerate(range(0, len(encoded), 45000)):
+        chunk = base64.b64encode(encoded[offset : offset + 45000]).decode("ascii")
+        run(
+            f"INSERT OR IGNORE INTO attention_handoff_parts(digest,part,encoded,expires_at) VALUES('{digest}',{part},'{chunk}',{expiry})"
+        )
+    subprocess.run(
+        [
+            "gh",
+            "workflow",
+            "run",
+            "daily-attention-handoff.yml",
+            "--repo",
+            "High-Signal-App/high-signal",
+            "--ref",
+            "main",
+            "--field",
+            f"digest={digest}",
+        ],
+        check=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("before", "after", "output", "edition-checks"):
@@ -160,7 +236,14 @@ def main():
         action="store_true",
         help="Calculate local changes without releasing a transferable payload",
     )
+    parser.add_argument(
+        "--dispatch",
+        action="store_true",
+        help="Stage a qualified handoff privately and invoke the protected consumer",
+    )
     args = parser.parse_args()
+    if args.preview and args.dispatch:
+        parser.error("Cannot dispatch a preview")
     if not args.before or not args.after:
         parser.error("--before and --after are required")
     if args.end % 1800:
@@ -181,13 +264,51 @@ def main():
             args.end, ZoneInfo("Asia/Kolkata")
         ).date() - dt.timedelta(days=1)
         qualified_days(args.edition_checks, through)
+        with readonly(args.after) as after:
+            qualified = (
+                exists(after, "local_attention_verifications")
+                and after.execute(
+                    "SELECT 1 FROM local_attention_verifications WHERE slot<? AND json_extract(result,'$.status')='verified_candidate' AND json_array_length(result,'$.retrievedHosts')>=2 LIMIT 1",
+                    (args.end,),
+                ).fetchone()
+            )
+            actual_draft = (
+                exists(after, "local_attention_outbox")
+                and after.execute(
+                    "SELECT 1 FROM local_attention_outbox WHERE path='/sync' AND slot<? LIMIT 1",
+                    (args.end,),
+                ).fetchone()
+            )
+        if qualified and actual_draft:
+            with readonly(args.after) as db:
+                qualified = db.execute(
+                    """SELECT 1 FROM local_attention_verifications v JOIN local_attention_outbox o ON o.slot=v.slot AND o.path='/sync'
+                  JOIN json_each(o.body,'$.signals') s ON json_extract(s.value,'$.slug')=json_extract(v.result,'$.candidateSlug')
+                  WHERE v.slot<? AND json_extract(v.result,'$.status')='verified_candidate' AND json_array_length(v.result,'$.retrievedHosts')>=2 LIMIT 1""",
+                    (args.end,),
+                ).fetchone()
+        if not qualified or not actual_draft:
+            raise ValueError(
+                "A locally verified multi-publisher candidate and original draft acknowledgement are required before switching producers"
+            )
         if handoff["unacknowledged_requests"]:
             raise ValueError("Original article verification is incomplete")
         os.umask(0o077)
         encoded = json.dumps(handoff, separators=(",", ":"), sort_keys=True).encode()
-        with args.output.open("xb") as out:
-            out.write(gzip.compress(encoded, mtime=0))
+        if len(encoded) > 16 * 1024 * 1024:
+            raise ValueError("Daily handoff exceeds the private transfer budget")
+        packed = gzip.compress(encoded, mtime=0)
+        if args.output.exists():
+            if args.output.read_bytes() != packed:
+                raise ValueError("A different bundle exists at the output path")
+        else:
+            with args.output.open("xb") as out:
+                out.write(packed)
         report["sha256"] = hashlib.sha256(encoded).hexdigest()
+        if args.dispatch:
+            if not args.end <= time.time() < args.end + 86400:
+                raise ValueError("Refusing a future or stale handoff")
+            stage(packed, report["sha256"], args.end + 86400)
     print(json.dumps(report))
 
 

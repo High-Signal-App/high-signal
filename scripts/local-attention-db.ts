@@ -24,6 +24,16 @@ export function localAttentionBinding(sqlite: DatabaseSync): D1Database {
   }
   return {
     prepare,
-    batch: (statements: Array<ReturnType<typeof prepare>>) => statements.map((q) => q.run()),
+    batch: async (statements: Array<ReturnType<typeof prepare>>) => {
+      sqlite.exec('SAVEPOINT local_d1_batch');
+      try {
+        const results = statements.map((q) => q.run());
+        sqlite.exec('RELEASE local_d1_batch');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK TO local_d1_batch; RELEASE local_d1_batch');
+        throw error;
+      }
+    },
   } as unknown as D1Database;
 }

@@ -95,11 +95,22 @@ async function finishDispatch(
 }
 
 export async function dispatchDueWorkflows(
-  env: Pick<Env, 'DB' | 'GITHUB_WORKFLOW_TOKEN'>,
+  env: Pick<Env, 'DB' | 'GITHUB_WORKFLOW_TOKEN' | 'LOCAL_ATTENTION_HANDOFF'>,
   scheduledAt: Date,
   options: { fetch?: typeof fetch; attemptedAt?: Date } = {}
 ): Promise<WorkflowDispatchResult[]> {
-  const due = workflowsDueAt(scheduledAt);
+  let due = workflowsDueAt(scheduledAt);
+  if (env.LOCAL_ATTENTION_HANDOFF === 'daily') {
+    // With local polling enabled, never claim cloud dispatch slots for these two collectors.
+    due = due.filter((item) => item.purpose !== 'digg' && item.purpose !== 'mts');
+    if (due.some((item) => item.purpose === 'validate')) {
+      const day = new Date(scheduledAt.getTime() + 19800000).toISOString().slice(0, 10);
+      const ready = await env.DB.prepare('SELECT 1 FROM attention_handoff_applied WHERE edition=?')
+        .bind(day)
+        .first();
+      if (!ready) due = due.filter((item) => item.purpose !== 'validate');
+    }
+  }
   if (due.length === 0) return [];
 
   const slot = utcSlot(scheduledAt);

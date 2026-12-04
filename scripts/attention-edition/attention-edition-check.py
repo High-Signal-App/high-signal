@@ -217,6 +217,62 @@ def source_report(args, baseline, cutoff):
     }
 
 
+def verification_report(projection, journal, cutoff, published):
+    # Mature requests have had the existing 90-minute verification target to settle.
+    # A later successful retry for the same source counts toward its coverage.
+    end = int(cutoff.timestamp())
+    start = (end - 36 * 3600) // 1800 * 1800
+    ready_by = end - 90 * 60
+    with sqlite3.connect(
+        Path(projection).resolve().as_uri() + "?mode=ro", uri=True
+    ) as candidate:
+        requests = list(
+            candidate.execute(
+                "SELECT slot,provider,source_id FROM local_attention_requests WHERE slot>=? AND slot<?",
+                (start, end),
+            )
+        )
+        cursor = (
+            candidate.execute(
+                "SELECT MAX(seq) FROM local_attention_compare_journal"
+            ).fetchone()[0]
+            or 0
+        )
+    observed = {}
+    with sqlite3.connect(journal.resolve().as_uri() + "?mode=ro", uri=True) as src:
+        for slot, path, body in src.execute(
+            """SELECT slot,path,body FROM local_attention_journal WHERE seq<=?
+               AND slot>=? AND recorded_at<? AND path IN ('/digg/verification-results','/mts/verification-results')
+               ORDER BY seq""",
+            (cursor, start, int(cutoff.timestamp() * 1000)),
+        ):
+            provider = path.split("/")[1]
+            for verdict in json.loads(body)["results"]:
+                observed[(slot, provider, verdict["shortId"])] = verdict["status"]
+    final = {"verified_candidate", "insufficient_evidence"}
+    completed = {key for key, status in observed.items() if status in final}
+    due = {row for row in requests if row[0] <= ready_by}
+    due_first = {}
+    for slot, provider, source in sorted(due):
+        due_first.setdefault((provider, source), slot)
+    resolved = {
+        (p, source)
+        for slot, p, source in completed
+        if (p, source) in due_first and slot >= due_first[p, source]
+    }
+    pending = set(due_first) - resolved
+    visible_pending = sorted(f"{p}:{key}" for p, key in (pending & set(published)))
+    return {
+        "requests": len(requests),
+        "completed_requests": len(set(requests) & completed),
+        "due_sources": len(due_first),
+        "completed_due_sources": len(resolved),
+        "due_sources_without_completed_retry": len(pending),
+        "published_due_sources_without_result": visible_pending,
+        "covered": (not due or bool(resolved)) and not visible_pending,
+    }
+
+
 def checksums(args, filename, day):
     path = Path(__file__).with_name("edition-checksums.mjs")
     output = subprocess.check_output(
@@ -312,13 +368,26 @@ def replay(args, seed, cutoff, scratch, seq):
             env = {**os.environ, "PYTHONPATH": str(args.code / "python/ingest/src")}
             subprocess.run(
                 [
-                    str(args.python), "-m", "high_signal_ingest.attention_local", "export",
-                    "--db", str(args.db), "--start", start.isoformat(), "--end", cutoff.isoformat(),
+                    str(args.python),
+                    "-m",
+                    "high_signal_ingest.attention_local",
+                    "export",
+                    "--db",
+                    str(args.db),
+                    "--start",
+                    start.isoformat(),
+                    "--end",
+                    cutoff.isoformat(),
                 ],
-                stdout=out, env=env, check=True, timeout=1800,
+                stdout=out,
+                env=env,
+                check=True,
+                timeout=1800,
             )
     if events.stat().st_size == 0 and seed_path == seed[1]:
-        raise ValueError("Local SQLite contains no observations between bootstrap and this edition")
+        raise ValueError(
+            "Local SQLite contains no observations between bootstrap and this edition"
+        )
     replay_program = Path(__file__).with_name("replay-local-attention.mjs")
     cmd = [
         args.node,
@@ -423,6 +492,7 @@ def check(args):
         result["status"] = "edition_predates_local_bootstrap_or_bootstrap_in_progress"
         return result
     mappings = {}
+    verified = {}
     candidate_store = args.candidates / day
     candidate_store.mkdir(parents=True, exist_ok=True, mode=0o700)
     # No mutable hosted attention rows are copied into the candidate after
@@ -439,6 +509,10 @@ def check(args):
                 result["status"] = "replay_unqualified"
                 result["replay_failure"] = str(exc)
                 return result
+            if getattr(args, "verification_db", None) is not None:
+                verified[timestamp] = verification_report(
+                    project, args.verification_db, end, attention_rows(items)
+                )
             save_checkpoint(args, seed, end, project)
             result["windows"][timestamp]["seed"] = seed[1].name
             for key in items:
@@ -471,6 +545,8 @@ def check(args):
             args, {k: local_entries[k] for k in items}, parse_stamp(timestamp)
         )
         result["windows"][timestamp]["seed"] = seed_name
+        if timestamp in verified:
+            result["windows"][timestamp]["local_verification"] = verified[timestamp]
     persist(
         candidate_store / "input-provenance.json",
         {
@@ -499,7 +575,10 @@ def check(args):
     result["matches_all_source_and_edition_checks"] = bool(
         result["edition_match"]
         and result["original_unaffected_editorial_input_matches"]
-        and all(v["covered"] for v in result["windows"].values())
+        and all(
+            v["covered"] and v.get("local_verification", {}).get("covered", False)
+            for v in result["windows"].values()
+        )
     )
     result["status"] = (
         "matched"
@@ -525,7 +604,9 @@ def main():
     parser.add_argument("--db", type=Path, default=root / "attention.sqlite3")
     parser.add_argument("--python", type=Path, default=root / "runtime/bin/python")
     parser.add_argument("--code", type=Path, default=root / "code")
-    parser.add_argument("--verification-db", type=Path, default=root / "projection.sqlite")
+    parser.add_argument(
+        "--verification-db", type=Path, default=root / "projection.sqlite"
+    )
     parser.add_argument("--seed", type=Path)
     parser.add_argument("--candidates", type=Path, default=root / "candidates")
     parser.add_argument("--node", default=shutil.which("node") or "node")
