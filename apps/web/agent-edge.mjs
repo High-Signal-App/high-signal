@@ -401,8 +401,33 @@ function unavailableMarkdown(request, path, status = 404) {
   });
 }
 
-export async function handleRenderedMarkdown(request, renderSource) {
-  const target = resolvePublicMarkdownTarget(request);
+// The legacy renderer fetches a JSON document. The native record renderer already has one.
+function publicJsonLoader(request, renderSource) {
+  return async (publicPath) => {
+    const suffix = publicPath === '/' ? '' : publicPath;
+    const sourceUrl = new URL('/api/public-markdown' + suffix, request.url);
+    // Never forward credentials, query filters, or router state into the public source.
+    const response = await renderSource(
+      new Request(sourceUrl, { headers: { Accept: 'application/json' } })
+    );
+    if (response.status === 404) return null;
+    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('application/json'))
+      throw new Error('Public Markdown source unavailable');
+    const source = await response.json();
+    if (!source) throw new Error('Invalid public Markdown source');
+    return source;
+  };
+}
+
+export function handleRenderedMarkdown(request, renderSource) {
+  return renderDocument(
+    request,
+    resolvePublicMarkdownTarget(request),
+    publicJsonLoader(request, renderSource)
+  );
+}
+
+async function renderDocument(request, target, loadDocument) {
   if (!target) return null;
   if (request.method === 'OPTIONS')
     return new Response(null, {
@@ -414,28 +439,13 @@ export async function handleRenderedMarkdown(request, renderSource) {
       },
     });
   if (!isPublicHtmlPath(target.publicPath)) return unavailableMarkdown(request, target.publicPath);
-  // A fresh request prevents authenticated history, cookies, query filters and RSC state from entering public content.
-  const sourceUrl = new URL(
-    '/api/public-markdown' + (target.publicPath === '/' ? '' : target.publicPath),
-    request.url
-  );
-  let response;
-  try {
-    response = await renderSource(
-      new Request(sourceUrl, { headers: { Accept: 'application/json' } })
-    );
-  } catch {
-    return unavailableMarkdown(request, target.publicPath, 503);
-  }
-  if (response.status === 404) return unavailableMarkdown(request, target.publicPath);
-  if (!response.ok || !(response.headers.get('content-type') ?? '').includes('application/json'))
-    return unavailableMarkdown(request, target.publicPath, 503);
   let source;
   try {
-    source = await response.json();
+    source = await loadDocument(target.publicPath);
   } catch {
     return unavailableMarkdown(request, target.publicPath, 503);
   }
+  if (source === null) return unavailableMarkdown(request, target.publicPath);
   let canonicalPath;
   try {
     if (
@@ -457,7 +467,9 @@ export async function handleRenderedMarkdown(request, renderSource) {
     summary: SITE_DESCRIPTION,
     pages: {},
     negotiation: true,
-    catalog: catalogForOrigin(SITE_URL),
+    get catalog() {
+      return catalogForOrigin(SITE_URL);
+    },
   };
   const handle = createAgentSurfaceHandler({
     manifest,
@@ -488,9 +500,13 @@ export async function handleRenderedMarkdown(request, renderSource) {
  * variants, HEAD requests, and Accept-negotiated HTML URLs also bypass this
  * public cache so only the sitemap/catalog form can be shared safely.
  */
-export async function handleCachedRenderedMarkdown(
+export function handleCachedRenderedMarkdown(request, renderSource, options) {
+  return handleCachedMarkdownDocument(request, publicJsonLoader(request, renderSource), options);
+}
+
+export async function handleCachedMarkdownDocument(
   request,
-  renderHtml,
+  loadDocument,
   { cache, waitUntil, cacheEnabled = true, cacheBuildId = 'unversioned' } = {}
 ) {
   const target = resolvePublicMarkdownTarget(request);
@@ -504,7 +520,7 @@ export async function handleCachedRenderedMarkdown(
     typeof cache.match === 'function' &&
     typeof cache.put === 'function';
 
-  if (!canCache) return handleRenderedMarkdown(request, renderHtml);
+  if (!canCache) return renderDocument(request, target, loadDocument);
 
   const cacheUrl = new URL(url);
   cacheUrl.pathname = target.markdownPath;
@@ -514,7 +530,7 @@ export async function handleCachedRenderedMarkdown(
   const cached = await cache.match(cacheKey);
   if (cached) return withEdgeCacheStatus(cached, 'AGENT-HIT');
 
-  const rendered = await handleRenderedMarkdown(request, renderHtml);
+  const rendered = await renderDocument(request, target, loadDocument);
   if (!isCacheableRenderedMarkdown(rendered)) return rendered;
 
   const write = Promise.resolve(cache.put(cacheKey, rendered.clone())).catch(() => undefined);
