@@ -25,6 +25,7 @@ if (
 }
 
 const daily = resolve(output, 'daily');
+const dated = [];
 for (const { day, brief } of input.entries) {
   if (brief.editionDate !== (day === 'yesterday' ? yesterday : input.editionDay)) {
     throw new Error(
@@ -45,6 +46,20 @@ for (const { day, brief } of input.entries) {
   ) {
     throw new Error(`Telemetry script in static Brief: ${relative}`);
   }
+  const markdown = resolve(build, 'reader-artifacts/brief', day, `${brief.region}.md`);
+  if (
+    !readFileSync(markdown, 'utf8').includes(
+      `<!-- data-high-signal-reader="brief-v1" data-edition-date="${brief.editionDate}" data-region="${brief.region}" -->`
+    )
+  ) {
+    throw new Error(`Incorrect dated Markdown: ${day}/${brief.region}`);
+  }
+  dated.push({
+    date: brief.editionDate,
+    region: brief.region,
+    html: resolve(build, relative),
+    markdown,
+  });
 }
 // Build jobs use a fresh output directory. A pre-existing directory may contain stale files.
 mkdirSync(output);
@@ -60,6 +75,13 @@ for (const path of [
 ]) {
   cpSync(resolve(build, path), resolve(daily, path), { recursive: true });
 }
+// Every deployment replaces the whole directory, so only two verified dates exist.
+for (const { date, region, html, markdown } of dated) {
+  const dir = resolve(daily, 'edition', date);
+  mkdirSync(dir, { recursive: true });
+  cpSync(html, resolve(dir, `${region}.html`));
+  cpSync(markdown, resolve(dir, `${region}.md`));
+}
 cpSync(resolve(build, 'reader-artifacts/brief/today/global.md'), resolve(daily, 'index.md'));
 writeFileSync(resolve(daily, 'published.json'), JSON.stringify({ editionDate: input.editionDay }));
 writeFileSync(
@@ -68,6 +90,12 @@ writeFileSync(
 );
 writeFileSync(
   resolve(output, '_headers'),
-  "/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n"
+  "/daily/edition/*\n  Cache-Control: private, no-store\n/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n" +
+    dated
+      .map(
+        ({ date, region }) =>
+          `/daily/edition/${date}/${region}.md\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`
+      )
+      .join('')
 );
 console.log(`Staged the ${input.editionDay} Brief as static files.`);

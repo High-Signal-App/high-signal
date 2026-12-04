@@ -71,12 +71,12 @@ function SignalDay({
               : `${signals.length} published signal${signals.length === 1 ? '' : 's'}`}
           </p>
         </div>
-        <Link
-          href={(label === 'Today' ? '/' : '/?day=yesterday') as Route}
+        <a
+          href={`/daily/edition/${day}/global`}
           className="font-mono text-[10px] tracking-[0.14em] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
         >
           read brief →
-        </Link>
+        </a>
       </div>
       {signals && signals.length > 0 ? (
         <div className="divide-y divide-[var(--color-line)]">
@@ -98,12 +98,9 @@ function SignalDay({
           title="no verified signals"
           description="No signal cleared the evidence and materiality gates for this day."
           primaryAction={
-            <Link
-              href={(label === 'Today' ? '/' : '/?day=yesterday') as Route}
-              className="underline"
-            >
+            <a href={`/daily/edition/${day}/global`} className="underline">
               read brief →
-            </Link>
+            </a>
           }
         />
       )}
