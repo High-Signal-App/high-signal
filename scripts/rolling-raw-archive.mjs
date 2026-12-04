@@ -1,18 +1,21 @@
 // Owner-local preparation for seven-day retention. The D1 binding is read-only
 // here. Any separate retire step must confirm current citation and row state.
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { chmodSync, readFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { parseArgs } from 'node:util';
+import { runArchiveCli } from './rolling-raw-archive-driver.mjs';
 
 const tables = {
-  events: { clock: 'ingested_at', tie: 'id', dates: ['published_at', 'ingested_at'] },
+  events: {
+    clock: 'ingested_at',
+    index: 'events_ingested_at_idx',
+    tie: 'id',
+    dates: ['published_at', 'ingested_at'],
+  },
   source_documents: {
     clock: 'fetched_at',
+    index: 'source_documents_fetched_idx',
     tie: 'rowid',
     dates: ['published_at', 'fetched_at', 'created_at'],
   },
@@ -41,6 +44,9 @@ function init(ledger, scope) {
       feed TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(feed,id)
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS archive_due ON archive_deferred(feed,due);
+    CREATE TABLE IF NOT EXISTS archive_outbox (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT, object_key TEXT NOT NULL, packed BLOB NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS archive_segments (
       object_key TEXT PRIMARY KEY, packed_sha TEXT NOT NULL, packed_bytes INTEGER NOT NULL,
       raw_bytes INTEGER NOT NULL, rows INTEGER NOT NULL
@@ -80,7 +86,13 @@ async function verifyObject(bucket, key, packedHash, packedBytes, expected) {
 async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
   if (!rows.length) return 0;
   const raw = Buffer.from(
-    JSON.stringify({ version: 1, table: feed, columns, rows: rows.map((r) => r.values) })
+    JSON.stringify({
+      version: 2,
+      table: feed,
+      columns,
+      rows: rows.map((r) => r.values),
+      linkedDocumentUrls: rows.map((r) => r.linkedDocumentUrl),
+    })
   );
   if (raw.length > MAX_SEGMENT) throw Error('Archive page too large; retry with a smaller page');
   const packed = gzipSync(raw),
@@ -94,14 +106,21 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
   ledger
     .prepare('INSERT OR IGNORE INTO archive_segments VALUES (?,?,?,?,?)')
     .run(key, hash, packed.length, raw.length, rows.length);
+  // Keep verified bytes until the publication-aware mover acknowledges this batch.
+  ledger.prepare('INSERT INTO archive_outbox(object_key,packed) VALUES (?,?)').run(key, packed);
   const save = ledger.prepare('INSERT OR REPLACE INTO archive_rows VALUES(?,?,?,?,?)');
   rows.forEach((r, i) => save.run(feed, r.id, r.revision, key, i));
   return packed.length;
 }
 
 async function collectPage(db, ledger, feed, phase, columns, cutoff, limit) {
-  const { clock, tie } = tables[feed];
-  const fields = ['rowid', ...columns].map((c) => `"${c}"`).join(',');
+  const { clock, tie, index } = tables[feed];
+  const body = ['rowid', ...columns].map((c) => `"${feed}"."${c}"`).join(',');
+  const fields =
+    feed === 'events'
+      ? body +
+        ', (SELECT canonical_url FROM source_documents d WHERE d.id=events.source_document_id)'
+      : body;
   if (phase === 'due') {
     const keys = ledger
       .prepare('SELECT id FROM archive_deferred WHERE feed=? AND due<=? ORDER BY due,id LIMIT ?')
@@ -120,7 +139,8 @@ async function collectPage(db, ledger, feed, phase, columns, cutoff, limit) {
     .prepare('SELECT epoch,tie FROM archive_cursors WHERE feed=? AND phase=?')
     .get(feed, phase);
   const cursor = start ? `AND ("${clock}","${tie}") > (?,?)` : '';
-  const stmt = db.prepare(`SELECT ${fields} FROM ${feed} WHERE "${clock}" < ? ${cursor}
+  const stmt =
+    db.prepare(`SELECT ${fields} FROM ${feed} INDEXED BY "${index}" WHERE "${clock}" < ? ${cursor}
     ORDER BY "${clock}", "${tie}" LIMIT ?`);
   const rows = await stmt.bind(cutoff, ...(start ? [start.epoch, start.tie] : []), limit).raw();
   if (rows.length) {
@@ -149,6 +169,9 @@ async function archivePage(ctx, feed, phase, columns, limit) {
     const defer = ledger.prepare('INSERT OR REPLACE INTO archive_deferred VALUES(?,?,?)');
     const batch = [];
     for (const values of page) {
+      const linkedDocumentUrl = feed === 'events' ? values.pop() : null;
+      if (linkedDocumentUrl !== null && typeof linkedDocumentUrl !== 'string')
+        throw Error('Invalid linked proof URL');
       // Both raw tables contain SQLite text, integral timestamps/keys and NULLs.
       // A new storage class needs an explicit lossless encoding before archival.
       if (
@@ -170,8 +193,9 @@ async function archivePage(ctx, feed, phase, columns, limit) {
         defer.run(feed, id, latest + 1);
         continue;
       }
-      const revision = digest(JSON.stringify([columns, values]));
-      if (prior.get(feed, id)?.revision !== revision) batch.push({ id, revision, values });
+      const revision = digest(JSON.stringify([columns, values, linkedDocumentUrl]));
+      if (prior.get(feed, id)?.revision !== revision)
+        batch.push({ id, revision, values, linkedDocumentUrl });
     }
     const packedBytes = await storeRows(
       ledger,
@@ -194,6 +218,61 @@ async function archivePage(ctx, feed, phase, columns, limit) {
   }
 }
 
+/** Read a verified segment for a guarded mover without another cloud request. */
+export function nextRetirementBatch(ledger) {
+  const entry = ledger
+    .prepare(`SELECT q.sequence,q.object_key,q.packed,s.packed_sha,s.packed_bytes,s.raw_bytes
+    FROM archive_outbox q JOIN archive_segments s USING(object_key) ORDER BY q.sequence LIMIT 1`)
+    .get();
+  if (!entry) return null;
+  if (
+    entry.packed.length !== entry.packed_bytes ||
+    entry.packed.length > MAX_SEGMENT ||
+    digest(entry.packed) !== entry.packed_sha
+  )
+    throw Error('Queued archive checksum mismatch');
+  const decoded = gunzipSync(entry.packed, { maxOutputLength: MAX_SEGMENT });
+  if (decoded.length !== entry.raw_bytes) throw Error('Queued archive length mismatch');
+  const segment = JSON.parse(decoded);
+  if (
+    segment.version !== 2 ||
+    !Object.hasOwn(tables, segment.table) ||
+    segment.columns[0] !== 'rowid' ||
+    segment.rows.length !== segment.linkedDocumentUrls.length
+  )
+    throw Error('Invalid queued segment');
+  const current = ledger.prepare(
+    'SELECT revision,object_key,slot FROM archive_rows WHERE feed=? AND id=?'
+  );
+  const rows = [];
+  segment.rows.forEach((values, slot) => {
+    const row = Object.fromEntries(segment.columns.map((c, i) => [c, values[i]]));
+    const latest = current.get(segment.table, row.id);
+    if (latest?.object_key !== entry.object_key || latest.slot !== slot) return;
+    const linkedDocumentUrl = segment.linkedDocumentUrls[slot];
+    if (
+      digest(JSON.stringify([segment.columns.slice(1), values, linkedDocumentUrl])) !==
+      latest.revision
+    )
+      throw Error('Queued row revision mismatch');
+    rows.push({
+      row,
+      linkedDocumentUrl,
+      requiresDocumentResolution: Boolean(row.source_document_id && !linkedDocumentUrl),
+    });
+  });
+  return { sequence: entry.sequence, objectKey: entry.object_key, table: segment.table, rows };
+}
+
+/** Call after the consumer has durably processed or deferred all IDs. */
+export function acknowledgeRetirementBatch(ledger, batch) {
+  const changed = ledger
+    .prepare(`DELETE FROM archive_outbox WHERE sequence=? AND object_key=?
+    AND sequence=(SELECT min(sequence) FROM archive_outbox)`)
+    .run(batch.sequence, batch.objectKey);
+  if (changed.changes !== 1) throw Error('Archive receipt is stale or out of order');
+}
+
 /** Each feed uses a forward indexed cursor, a deferred queue, and an independently bounded repair sweep. */
 export async function archiveRollingHistory({
   db,
@@ -202,8 +281,8 @@ export async function archiveRollingHistory({
   scope,
   maxPackedBytes = 16 * 1024 * 1024,
   now = Date.now(),
-  pageSize = 32,
-  pages = 1,
+  pageSize = 128,
+  pages = 64,
 }) {
   if (
     !Number.isInteger(pageSize) ||
@@ -254,58 +333,5 @@ export async function archiveRollingHistory({
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({
-    options: {
-      help: { type: 'boolean' },
-      config: { type: 'string' },
-      ledger: { type: 'string' },
-      pages: { type: 'string' },
-      'page-size': { type: 'string' },
-      'max-packed-bytes': { type: 'string' },
-    },
-  });
-  if (values.help) {
-    console.log(
-      'node scripts/rolling-raw-archive.mjs --config PRIVATE_BINDINGS.json --ledger ARCHIVE.sqlite [--pages 1] [--page-size 32] [--max-packed-bytes 16777216]'
-    );
-    process.exit(0);
-  }
-  if (!values.config || !values.ledger)
-    throw Error('Pass a private Wrangler --config and an owner-local --ledger path');
-  const config = JSON.parse(readFileSync(values.config, 'utf8'));
-  const source = config.d1_databases?.find((b) => b.binding === 'DB');
-  const archive = config.r2_buckets?.find((b) => b.binding === 'RAW_HISTORY');
-  if (
-    !source?.database_id ||
-    !archive?.bucket_name ||
-    source.remote !== true ||
-    archive.remote !== true
-  )
-    throw Error('Use explicit remote DB and RAW_HISTORY bindings in an owner-local JSON config');
-  const scope = digest(
-    JSON.stringify([config.account_id ?? '', source.database_id, archive.bucket_name])
-  );
-  process.umask(0o077);
-  const ledger = new DatabaseSync(values.ledger);
-  chmodSync(values.ledger, 0o600);
-  const api = createRequire(new URL('../workers/api/package.json', import.meta.url));
-  const { getPlatformProxy } = api('wrangler');
-  const proxy = await getPlatformProxy({ configPath: resolve(values.config), persist: false });
-  try {
-    if (!proxy.env.DB || !proxy.env.RAW_HISTORY)
-      throw Error('The operator config must provide DB and private RAW_HISTORY bindings');
-    const result = await archiveRollingHistory({
-      db: proxy.env.DB,
-      bucket: proxy.env.RAW_HISTORY,
-      ledger,
-      scope,
-      maxPackedBytes: Number(values['max-packed-bytes'] ?? 16 * 1024 * 1024),
-      pages: Number(values.pages ?? 1),
-      pageSize: Number(values['page-size'] ?? 32),
-    });
-    process.stdout.write(JSON.stringify(result) + '\n');
-  } finally {
-    ledger.close();
-    await proxy.dispose();
-  }
+  await runArchiveCli(archiveRollingHistory, init);
 }

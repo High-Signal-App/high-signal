@@ -304,31 +304,45 @@ provides aggregate audit counts; it does not expose per-request reasons.
 
 ### Incremental seven-day raw archive
 
-The owner-local capture command prepares private recovery receipts for old
-`events` and `source_documents`. Supply a credential-free Wrangler JSON
-config with explicit remote `DB` and private `RAW_HISTORY` bindings, plus a
-dedicated private SQLite ledger. The ledger pins that database and bucket.
-Run one bounded pass with:
+Simulate the last aging window on two completed local snapshots. This default
+mode uses an in-memory ledger and object store and makes zero remote requests.
 
 ```sh
-node scripts/rolling-raw-archive.mjs --config /private/bindings.json --ledger /private/retention.sqlite
+node scripts/rolling-raw-archive.mjs --events-snapshot /private/events.sqlite --documents-snapshot /private/documents.sqlite
 ```
 
-Each feed advances its indexed ingestion/fetch cursor. Records younger than
-seven days on any publication, ingestion, creation or fetch timestamp applicable
-to their table stay deferred. A bounded time-ordered repair sweep picks up late
-inserts and corrections. A corrected record gets a new immutable version. Each
-segment contains SQLite rowids, column names and exact cell values. R2 readback
-must match both compressed SHA-256 and decoded source bytes before the ledger
-commits its receipts and cursor. Retry a failed pass with the same ledger.
+For actual capture, the operator must pass `--apply-archive`, a private SQLite
+`--ledger`, and a credential-free Wrangler JSON `--config` with explicit remote
+`DB` and private Standard `RAW_HISTORY` bindings. Set `--storage-budget-bytes`,
+`--monthly-class-a` and `--monthly-class-b` to this writer's remaining
+allocation after reserving space and operations for existing backups and every
+other account workload. The ledger pins the database and bucket, reserves the
+run's worst-case usage before cloud access and records actual consumption on
+success. Failed attempts keep their reservation pending reconciliation.
 
-Defaults inspect up to 192 rows across both tables per run and allow at most
-six segment uploads and six readbacks, with a combined 16 MiB compressed upload
-budget. Inspect `examined`, `archived`, `segments` and `packedBytes` before
-changing those budgets. A page exceeding 8 MiB must be retried with fewer rows.
+Each feed can advance 8,192 new rows per pass in 128-row indexed pages. Two
+additional pages per feed revisit deferred records and repair backdated changes.
+The daily default is bounded at 16,896 rows examined, 132 segment PUTs, 132
+GETs and 16 MiB of compressed uploads. At one pass per day for 31 days this
+caps requests at 4,092 per class. A thirty-day source measurement saw 188,146
+rows age out, with 8,034 on the peak day. An unscheduled operator simulation
+can be run for a past day using `--as-of`. Select `--pages`, `--page-size` and
+`--max-packed-bytes` to tune the agreed budget. An unscheduled catch-up uses
+the same checkpoints and monthly allocations.
 
-This command issues only reads to D1 and has no schedule. A separate retirement
-transaction must recheck the row against the verified receipt, enforce the
-seven-day cutoff, retain current published references and dependent documents,
-and reject concurrent changes to the citation inventory. Review capture backlog
-and account allowances before enabling recurring deletion.
+A row stays deferred until every applicable publication, ingestion, creation
+and fetch timestamp is older than seven days. An unchanged revision needs no
+R2 operation. Each gzip segment contains the original rowid, every column and
+the linked source document's captured canonical URL. The ledger commits only
+after R2 readback verifies compressed SHA-256 and exact decoded bytes. For
+a consumer, `nextRetirementBatch(ledger)` verifies the local copy, skips
+superseded rows and exposes external document IDs and URLs without a second
+cloud read. Defer unresolved document IDs. Acknowledge a batch with
+`acknowledgeRetirementBatch` only after every row has been processed or
+durably deferred.
+
+The capture driver issues only reads to D1 and has no schedule. A separate
+retirement transaction must still compare all live source values, recheck
+the linked document URL, verify inbound references from outside the batch,
+and check the current publication/citation inventory. Review backlog and
+shared account allowances before scheduling deletion.

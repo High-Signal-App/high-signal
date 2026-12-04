@@ -3,7 +3,11 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { archiveRollingHistory } from './rolling-raw-archive.mjs';
+import {
+  archiveRollingHistory,
+  nextRetirementBatch,
+  acknowledgeRetirementBatch,
+} from './rolling-raw-archive.mjs';
 
 const api = createRequire(new URL('../workers/api/package.json', import.meta.url));
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -63,6 +67,15 @@ test('rolling archive defers recent rows, verifies durable objects, and repairs 
       null,
       'deferred'
     );
+    await sql('ALTER TABLE events ADD COLUMN source_document_id TEXT');
+    await sql('ALTER TABLE source_documents ADD COLUMN canonical_url TEXT');
+    await sql(
+      'UPDATE source_documents SET canonical_url=? WHERE id=?',
+      'https://example.invalid/proof',
+      'd'
+    );
+    await sql('UPDATE events SET source_document_id=? WHERE id=?', 'd', 'a');
+    await sql('UPDATE events SET source_document_id=? WHERE id=?', 'missing', 'b');
     let corrupt = true,
       puts = 0,
       gets = 0;
@@ -96,15 +109,32 @@ test('rolling archive defers recent rows, verifies durable objects, and repairs 
       .get('events', 'a');
     const raw = await (await store.get(receipt.object_key)).arrayBuffer();
     assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(raw))), {
-      version: 1,
+      version: 2,
       table: 'events',
-      columns: ['rowid', 'id', 'published_at', 'ingested_at', 'content'],
-      rows: [[1, 'a', 100, 100, 'one']],
+      columns: ['rowid', 'id', 'published_at', 'ingested_at', 'content', 'source_document_id'],
+      rows: [[1, 'a', 100, 100, 'one', 'd']],
+      linkedDocumentUrls: ['https://example.invalid/proof'],
     });
+    let receiptBatch = nextRetirementBatch(ledger);
+    assert.equal(receiptBatch.rows[0].linkedDocumentUrl, 'https://example.invalid/proof');
+    assert.equal(receiptBatch.rows[0].row.source_document_id, 'd');
+    assert.equal(receiptBatch.rows[0].requiresDocumentResolution, false);
+    acknowledgeRetirementBatch(ledger, receiptBatch);
+    acknowledgeRetirementBatch(ledger, nextRetirementBatch(ledger));
+    assert.equal(nextRetirementBatch(ledger), null);
     // The exact boundary was retained until both dates passed it.
     assert.equal((await archiveRollingHistory({ ...opts, now: now + 1000 })).archived, 2);
+    receiptBatch = nextRetirementBatch(ledger);
+    assert.equal(receiptBatch.rows[0].row.id, 'b');
+    assert.equal(receiptBatch.rows[0].requiresDocumentResolution, true);
     await sql('UPDATE events SET content=? WHERE id=?', 'corrected', 'a');
-    await sql('INSERT INTO events VALUES(?,?,?,?)', 'backfill', 50, 50, 'late');
+    await sql(
+      'INSERT INTO events(id,published_at,ingested_at,content) VALUES(?,?,?,?)',
+      'backfill',
+      50,
+      50,
+      'late'
+    );
     let repaired = 0;
     for (let i = 0; i < 3; i++)
       repaired += (await archiveRollingHistory({ ...opts, now: now + 1000 })).archived;
@@ -120,7 +150,13 @@ test('rolling archive defers recent rows, verifies durable objects, and repairs 
       archiveRollingHistory({ ...opts, scope: 'wrong-bucket' }),
       /different storage/
     );
-    await sql('INSERT INTO events VALUES(?,?,?,?)', 'budget', 300, 300, 'new');
+    await sql(
+      'INSERT INTO events(id,published_at,ingested_at,content) VALUES(?,?,?,?)',
+      'budget',
+      300,
+      300,
+      'new'
+    );
     const before = puts;
     await assert.rejects(archiveRollingHistory({ ...opts, maxPackedBytes: 1 }), /too large/);
     assert.equal(puts, before);
@@ -131,5 +167,23 @@ test('rolling archive defers recent rows, verifies durable objects, and repairs 
   } finally {
     ledger.close();
     await mf.dispose();
+  }
+});
+
+test('unsettled attempts consume storage and monthly R2 allocations even across retries', async () => {
+  const { reserveArchiveBudget } = await import('./rolling-raw-archive-driver.mjs');
+  const ledger = new DatabaseSync(':memory:');
+  try {
+    const bounds = { storage: 250, monthlyA: 2, monthlyB: 3 };
+    const reserve = (month, bytes, a, b) =>
+      reserveArchiveBudget(ledger, month, { bytes, a, b }, bounds);
+    reserve('2026-11', 100, 1, 1);
+    assert.throws(() => reserve('2026-11', 10, 2, 1), /exhausted/);
+    assert.throws(() => reserve('2026-11', 10, 1, 3), /exhausted/);
+    reserve('2026-12', 120, 2, 2);
+    assert.throws(() => reserve('2027-01', 31, 1, 1), /exhausted/);
+    assert.equal(ledger.prepare('SELECT sum(bytes) n FROM archive_budget_runs').get().n, 220);
+  } finally {
+    ledger.close();
   }
 });
