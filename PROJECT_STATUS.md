@@ -1,6 +1,16 @@
 # high-signal — PROJECT STATUS
 
-Last updated: 2026-12-01
+Last updated: 2026-12-04
+
+## December 4 collection and telemetry costs
+
+The static reader serves the daily public edition. Default browser telemetry is
+disabled and the API forwards actionable server errors. A publisher-owned Mac
+collects the five Digg feeds and the MTS feed into local SQLite every half hour.
+Production still runs its hosted collectors while the shadow is compared against
+seven consecutive published editions. The proposed daily handoff is pending.
+
+[Local collection and edition checksums](https://github.com/High-Signal-App/high-signal/pull/354) · [Runtime changes](https://github.com/High-Signal-App/high-signal/pull/355) · [Cutover tracking](https://github.com/High-Signal-App/high-signal/issues/356)
 
 ## December 1 static Daily Brief
 

@@ -1,0 +1,44 @@
+name: private-daily-attention-handoff
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: SHA256 of the qualified private daily batch
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: daily-attention-handoff
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Apply original-source deliveries and commit the private batch
+        env:
+          DIGEST: ${{ inputs.digest }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          API_BASE: ${{ secrets.API_BASE || 'https://api.highsignal.app' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          digest=os.environ["DIGEST"]
+          if not re.fullmatch("[0-9a-f]{64}",digest):
+              raise ValueError("Invalid private digest")
+          url=os.environ["API_BASE"].rstrip("/")+"/admin/attention-handoff/"+digest
+          headers={"Authorization":"Bearer "+os.environ["ADMIN_TOKEN"]}
+          def post(action,data=None):
+              payload=None if data is None else json.dumps(data).encode()
+              req=urllib.request.Request(url+"/"+action,data=payload,headers={**headers,"Content-Type":"application/json"},method="POST")
+              with urllib.request.urlopen(req,timeout=90) as reply:
+                  return json.load(reply)
+          plan=post("prepare")
+          if not plan.get("done"):
+              for index,msg in enumerate(plan["messages"],plan["next"]):
+                  if not post("original",{**msg,"index":index}).get("accepted"):
+                      raise RuntimeError("Original-source delivery failed")
+              if not post("commit").get("done"):
+                  raise RuntimeError("Daily state handoff did not finish")
+          PY
