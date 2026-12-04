@@ -24,7 +24,10 @@ const monitor = async () => {
 const startMonitoring = () => void monitor().catch(() => {});
 if (window.requestIdleCallback) window.requestIdleCallback(startMonitoring);
 else window.setTimeout(startMonitoring, 1500);
-if (classifyUserAgent(navigator.userAgent) === 'unknown') {
+if (
+  import.meta.env.PUBLIC_APP_HEALTH_BROWSER_TELEMETRY === '1' &&
+  classifyUserAgent(navigator.userAgent) === 'unknown'
+) {
   const script = document.createElement('script');
   script.src = 'https://ingest.sassmaker.com/tracker.js';
   script.async = true;

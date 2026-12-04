@@ -72,7 +72,7 @@ describe('API App Health observer', () => {
     } as unknown as ExecutionContext;
     observeApiRequest(
       new Request('https://api.example/health'),
-      new Response(null, { status: 503 }),
+      new Response(null, { status: 200 }),
       Date.now(),
       { APP_HEALTH_INGEST_KEY: 'secret' },
       ctx
@@ -106,6 +106,48 @@ describe('API App Health observer', () => {
     });
     expect(ingest.events[0]).not.toHaveProperty('query');
     expect(endpoints).toEqual(['https://ingest.sassmaker.com/v1/ingest']);
+  });
+
+  it('reports an allowlisted outage once per route per five minutes with routine telemetry off', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push(String(init.body));
+        return new Response(null, { status: 202 });
+      })
+    );
+    const deliveries: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil: (p: Promise<unknown>) => deliveries.push(p),
+    } as unknown as ExecutionContext;
+    const env = { APP_HEALTH_INGEST_KEY: 'test-key' };
+    const observe = (path: string, response: Response | null) =>
+      observeApiRequest(new Request(`https://api.example${path}`), response, Date.now(), env, ctx);
+    observe('/unknown/private', null);
+    observe(
+      '/signals/private',
+      new Response(null, { status: 503, headers: { 'x-high-signal-guard': 'blocked' } })
+    );
+    expect(deliveries).toHaveLength(0);
+    observe('/signals/private?query=secret', null);
+    observe('/signals/another', new Response(null, { status: 503 }));
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.all(deliveries);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!).logs).toMatchObject([
+      {
+        event: 'request.failed',
+        level: 'error',
+        props: { route: '/api/signals/:slug', status: 500 },
+      },
+    ]);
+    expect(sent[0]).not.toMatch(/private|secret|another/);
+    await vi.advanceTimersByTimeAsync(300000);
+    observe('/signals/different', new Response(null, { status: 503 }));
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.all(deliveries);
+    expect(sent).toHaveLength(2);
   });
 
   it('fails open when the ingest backend errors and when no key is configured', async () => {

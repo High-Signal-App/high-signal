@@ -34,10 +34,11 @@ export default function PrivacyPage() {
 
       <h2 className="mt-8 text-base font-semibold text-white">product analytics</h2>
       <p className="mt-2 text-sm leading-7">
-        App Health measures page views, referring domains, and named reading actions using a
-        short-lived identifier in your browser session storage. Its tracking events omit query
-        strings, link text, form inputs, and account identifiers. We also use PostHog and Microsoft
-        Clarity to understand product usage and usability.
+        App Health browser analytics are off by default. When enabled for diagnostics, App Health
+        measures page views, referring domains, and named reading actions using a short-lived
+        identifier in your browser session storage. Its tracking events omit query strings, link
+        text, form inputs, and account identifiers. We also use PostHog and Microsoft Clarity to
+        understand product usage and usability.
       </p>
       <p className="mt-2 text-sm leading-7">
         Server monitoring records route templates, response status, timing, and explicit operational

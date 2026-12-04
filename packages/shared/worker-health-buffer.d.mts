@@ -7,3 +7,5 @@ export function createWorkerHealthBuffer<Options, Event extends { timestamp?: un
   createClient: (options: Options) => HealthClient<Event, Log>,
   settings?: { delayMs?: number; batchSize?: number }
 ): { client(env: object, options: Options): HealthClient<Event, Log> };
+
+export function createRouteFailureSampler(): (route: string | null, now?: number) => boolean;

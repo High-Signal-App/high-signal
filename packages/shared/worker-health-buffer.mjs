@@ -45,3 +45,16 @@ export function createWorkerHealthBuffer(createClient, { delayMs = 5000, batchSi
     },
   };
 }
+
+// Callers supply only allowlisted route templates. Each Worker isolate reports
+// the first real failure per route immediately, then at most once per window.
+export function createRouteFailureSampler() {
+  const lastReported = new Map();
+  return (route, now = Date.now()) => {
+    if (!route) return false;
+    const previous = lastReported.get(route);
+    if (previous !== undefined && now - previous < 300_000) return false;
+    lastReported.set(route, now);
+    return true;
+  };
+}
