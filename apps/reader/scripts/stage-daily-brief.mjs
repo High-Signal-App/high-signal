@@ -54,7 +54,12 @@ for (const { day, brief } of input.entries) {
   ) {
     throw new Error(`Incorrect dated Markdown: ${day}/${brief.region}`);
   }
-  dated.push({ date: brief.editionDate, region: brief.region, html: resolve(build, relative), markdown });
+  dated.push({
+    date: brief.editionDate,
+    region: brief.region,
+    html: resolve(build, relative),
+    markdown,
+  });
 }
 // Build jobs use a fresh output directory. A pre-existing directory may contain stale files.
 mkdirSync(output);
@@ -86,6 +91,11 @@ writeFileSync(
 writeFileSync(
   resolve(output, '_headers'),
   "/daily/edition/*\n  Cache-Control: private, no-store\n/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n" +
-    dated.map(({ date, region }) => `/daily/edition/${date}/${region}.md\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`).join('')
+    dated
+      .map(
+        ({ date, region }) =>
+          `/daily/edition/${date}/${region}.md\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`
+      )
+      .join('')
 );
 console.log(`Staged the ${input.editionDay} Brief as static files.`);

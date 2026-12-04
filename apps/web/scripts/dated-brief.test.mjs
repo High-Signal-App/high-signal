@@ -31,7 +31,9 @@ test('keeps explicit Markdown aliases and Accept negotiation readable', () => {
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
   }
   assert.equal(
-    resolve('/brief/2026-12-04', { headers: { accept: 'text/html, text/markdown;q=0.4' } }).headers.get('Location'),
+    resolve('/brief/2026-12-04', {
+      headers: { accept: 'text/html, text/markdown;q=0.4' },
+    }).headers.get('Location'),
     '/daily/edition/2026-12-04/global'
   );
 });
@@ -46,8 +48,15 @@ test('preserves the history gate across midnight and rejects future and impossib
   for (const date of ['2026-02-30', '2026-12-06']) {
     assert.equal(resolve('/brief/' + date).status, 404);
   }
-  for (const path of ['/brief/archive', '/api/history/access', '/brief', '/brief/daily', '/signals/example']) {
+  for (const path of [
+    '/brief/archive',
+    '/api/history/access',
+    '/brief',
+    '/brief/daily',
+    '/signals/example',
+  ]) {
     assert.equal(resolve(path), null);
   }
-  for (const method of ['OPTIONS', 'POST']) assert.equal(resolve('/brief/2026-12-04', { method }), null);
+  for (const method of ['OPTIONS', 'POST'])
+    assert.equal(resolve('/brief/2026-12-04', { method }), null);
 });
