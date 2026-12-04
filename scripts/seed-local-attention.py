@@ -112,16 +112,32 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def document_relation(query):
+    objects = {
+        row["name"]
+        for row in query(
+            "SELECT name FROM sqlite_schema WHERE name IN "
+            "('source_documents_export','source_documents_raw_text_event_idx')"
+        )
+    }
+    if "source_documents_export" in objects:
+        return "source_documents_export"
+    if objects:
+        raise ValueError("Source text schema lacks the logical export view")
+    return "source_documents"
+
+
 def copy_originals(db, start, end):
     total = 0
     last_time, last_id = start, ""
+    documents_relation = document_relation(remote)
     while True:
         rows = remote(
             "SELECT e.*, s.id AS doc_id,s.source AS doc_source,s.raw_hash AS doc_hash,"
             "s.canonical_url AS doc_url,s.fetched_at AS doc_fetched,s.published_at AS doc_published,"
             "s.raw_text AS doc_text,s.parsed_fields AS doc_fields,s.created_at AS doc_created,"
             "s.document_key AS doc_key FROM events e "
-            "LEFT JOIN source_documents s ON s.id=e.source_document_id "
+            f"LEFT JOIN {documents_relation} s ON s.id=e.source_document_id "
             f"WHERE (e.published_at,e.id)>({last_time},{literal(last_id)}) "
             f"AND e.published_at<={end} ORDER BY e.published_at,e.id LIMIT 160"
         )
