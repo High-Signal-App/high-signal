@@ -244,14 +244,14 @@ async function liveRoutes() {
       3
     );
     if (verdict.eligible) {
-      routes.push(
-        route(
-          `/brief/${day.date}`,
-          `Daily Brief — ${day.date}`,
-          'Public Daily Brief with cited evidence.',
-          day.computedAt
-        )
+      const latest = day.date === istDay(now);
+      const entry = route(
+        latest ? '/daily/' : '/daily/yesterday/global',
+        latest ? 'Latest published Daily Brief' : 'Previous published Daily Brief',
+        'Public Daily Brief with cited evidence.'
       );
+      if (latest) entry.md = SITE_URL + '/daily/index.md';
+      routes.push(entry);
     }
   }
   const candidates = [...types].map((type) => `/signals/types/${type}`).concat([...months]);

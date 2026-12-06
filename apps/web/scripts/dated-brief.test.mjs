@@ -33,7 +33,7 @@ test('dated Briefs use a stamped static edition for HTML, HEAD and all Markdown 
   ]) {
     const published = publication('2026-12-05');
     const req = new Request(new URL(path, origin), options);
-    const res = await datedBriefResponse(req, midnight, published.fetch);
+    const res = await datedBriefResponse(req, published, midnight);
     assert.equal(res.status, 200);
     assert.equal(published.calls.length, 1);
     assert.equal(new URL(published.calls[0].url).pathname, expected);
@@ -55,9 +55,9 @@ test('a late publication can satisfy yesterday only with an exact stamp', async 
   ]) {
     const published = publication('2026-12-04');
     const req = new Request(origin + '/brief/' + date, {
-      headers: { cookie: 'private=token', authorization: 'private' },
+      headers: { 'x-example': 'private' },
     });
-    const res = await datedBriefResponse(req, midnight, published.fetch);
+    const res = await datedBriefResponse(req, published, midnight);
     assert.equal(res.status, expected);
     assert.equal(published.calls.length, reads);
     assert.equal(await res.text(), expected === 200 ? date : '');
@@ -68,11 +68,7 @@ test('a late publication can satisfy yesterday only with an exact stamp', async 
     );
   }
   const old = publication('2026-12-02');
-  const missed = await datedBriefResponse(
-    new Request(origin + '/brief/2026-12-04'),
-    midnight,
-    old.fetch
-  );
+  const missed = await datedBriefResponse(new Request(origin + '/brief/2026-12-04'), old, midnight);
   assert.equal(missed.status, 404);
   assert.equal(old.calls.length, 2);
 });
@@ -88,13 +84,24 @@ test('protected history, non-reader routes and unsupported methods never access 
     ['/brief/2026-12-05', 'OPTIONS'],
   ]) {
     assert.equal(
-      await datedBriefResponse(new Request(origin + path, { method }), midnight, fail),
+      await datedBriefResponse(new Request(origin + path, { method }), { fetch: fail }, midnight),
       null
     );
   }
+  for (const req of [
+    new Request(origin + '/brief/2026-12-05', { headers: { rsc: '1' } }),
+    new Request(origin + '/brief/2026-12-05', { headers: { authorization: 'Bearer private' } }),
+    new Request(origin + '/brief/2026-12-05?mode=agent'),
+  ])
+    assert.equal(datedBriefResponse(req, { fetch: fail }, midnight), null);
+  assert.equal(
+    datedBriefResponse(new Request(origin + '/brief/2026-12-05'), undefined, midnight),
+    null
+  );
   for (const date of ['2026-02-30', '2026-12-06'])
     assert.equal(
-      (await datedBriefResponse(new Request(origin + '/brief/' + date), midnight, fail)).status,
+      (await datedBriefResponse(new Request(origin + '/brief/' + date), { fetch: fail }, midnight))
+        .status,
       404
     );
 });
@@ -112,8 +119,8 @@ test('a failed origin or missing edition stamp never substitutes unverified cont
   ]) {
     const res = await datedBriefResponse(
       new Request(origin + '/brief/2026-12-05'),
-      midnight,
-      fetchAsset
+      { fetch: fetchAsset },
+      midnight
     );
     assert.equal(res.status, status);
     assert.equal(await res.text(), '');

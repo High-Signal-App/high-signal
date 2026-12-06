@@ -1,12 +1,32 @@
 import { istDay, istDayRange } from '../../packages/shared/src/core/history-access.ts';
 import { isRegion } from '../../packages/shared/src/primitives/region.ts';
+import { hasAuthCookie, isTrackingParameter } from './worker-cache-policy.mjs';
 import { wantsMarkdown } from './agent-surfaces/http.mjs';
 
-export async function datedBriefResponse(request, now = new Date(), fetchAsset = fetch) {
+export function datedBriefResponse(request, assets, now) {
+  if (!assets || !/\/(?:api\/md\/)?brief\/\d{4}-/.test(request.url)) return null;
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   const url = new URL(request.url);
   const match = /^\/(api\/md\/)?brief\/(\d{4}-\d{2}-\d{2})(\.md)?\/?$/.exec(url.pathname);
-  if (!match) return null;
+  if (
+    !match ||
+    hasAuthCookie(request) ||
+    [
+      'authorization',
+      'cf-access-jwt-assertion',
+      'rsc',
+      'next-router-state-tree',
+      'next-router-prefetch',
+      'next-url',
+    ].some((key) => request.headers.has(key))
+  )
+    return null;
+  if (
+    url.searchParams.getAll('region').length > 1 ||
+    [...url.searchParams.keys()].some((key) => key !== 'region' && !isTrackingParameter(key))
+  )
+    return null;
+  now ??= new Date();
   const [, apiMarkdown, date, markdownSuffix] = match;
   if (!istDayRange(date) || date > istDay(now)) {
     return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
@@ -16,9 +36,13 @@ export async function datedBriefResponse(request, now = new Date(), fetchAsset =
   const region = (url.searchParams.get('region') ?? 'global').trim().toLowerCase();
   const markdown = apiMarkdown || markdownSuffix || wantsMarkdown(request);
   const selected = isRegion(region) ? region : 'global';
+  return readStampedAsset(request.method, assets, date, istDay(now), selected, markdown);
+}
+
+async function readStampedAsset(method, assets, date, today, selected, markdown) {
   // Yesterday may still occupy the publisher's "today" slot after midnight.
   // Validate the stamp on the very response we serve to survive a concurrent publication.
-  const slots = date === istDay(now) ? ['today'] : ['yesterday', 'today'];
+  const slots = date === today ? ['today'] : ['yesterday', 'today'];
   for (const slot of slots) {
     const home = slot === 'today' && selected === 'global';
     const path = home
@@ -28,9 +52,9 @@ export async function datedBriefResponse(request, now = new Date(), fetchAsset =
       : `/daily/${slot}/${selected}${markdown ? '.md' : ''}`;
     let asset;
     try {
-      asset = await fetchAsset(
+      asset = await assets.fetch(
         new Request(new URL(path, 'https://highsignal.app'), {
-          method: request.method,
+          method,
           redirect: 'manual',
         })
       );
@@ -42,7 +66,7 @@ export async function datedBriefResponse(request, now = new Date(), fetchAsset =
       headers.set('Cache-Control', 'private, no-store');
       headers.set('Vary', 'Accept');
       if (markdown) headers.set('Access-Control-Allow-Origin', '*');
-      return new Response(request.method === 'HEAD' ? null : asset.body, { headers });
+      return new Response(method === 'HEAD' ? null : asset.body, { headers });
     }
     await asset.body?.cancel();
     if (asset.status !== 200 && asset.status !== 404)
