@@ -1,4 +1,7 @@
-import { createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
+import {
+  createRouteFailureSampler,
+  createWorkerHealthBuffer,
+} from '@high-signal/shared/worker-health-buffer.mjs';
 import { createAppHealthClient, type AppHealthClient } from '@saas-maker/app-health';
 import { createTrafficSummary } from '@high-signal/shared';
 import { takeObservedStages } from './lib/server-timing';
@@ -6,6 +9,7 @@ import { observationContext } from '@high-signal/shared/observation-context.mjs'
 
 const DEFAULT_ENDPOINT = 'https://ingest.sassmaker.com/v1/ingest';
 const summarizeTraffic = createTrafficSummary();
+const shouldReportFailure = createRouteFailureSampler();
 
 export type AppHealthEnv = {
   APP_HEALTH_INGEST_KEY?: string;
@@ -173,6 +177,16 @@ function clientFor(env: AppHealthEnv): Pick<AppHealthClient, 'record' | 'log' | 
   }
 }
 
+function apiObservationPolicy(response: Response | null, env: AppHealthEnv) {
+  const status = response?.status ?? 500;
+  const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
+  const endpointTelemetry = env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
+  const failed = status >= 500 && !response?.headers.has('x-high-signal-guard');
+  if (!diagnostics && !endpointTelemetry && !failed) return null;
+  if (!env?.APP_HEALTH_INGEST_KEY?.trim()) return null;
+  return { status, diagnostics, endpointTelemetry, failed };
+}
+
 /** Record one completed gateway request and attach delivery to this request. */
 export function observeApiRequest(
   request: Request,
@@ -181,9 +195,9 @@ export function observeApiRequest(
   env: AppHealthEnv,
   ctx: ExecutionContext
 ): void {
-  const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
-  const endpointTelemetry = env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
-  if (!diagnostics && !endpointTelemetry) return;
+  const policy = apiObservationPolicy(response, env);
+  if (!policy) return;
+  const { status, diagnostics, endpointTelemetry, failed } = policy;
   const summary = diagnostics ? summarizeTraffic(request) : null;
   const route = normalizeApiRoute(new URL(request.url).pathname);
   const endpoint = endpointTelemetry ? route : null;
@@ -199,14 +213,17 @@ export function observeApiRequest(
         env.APP_HEALTH_RELEASE
       )
     : null;
-  if (!endpoint && !summary && !stages) return;
+  const failure = failed && shouldReportFailure(route);
+  if (!endpoint && !summary && !stages && !failure) return;
   const client = clientFor(env);
   if (!client) return;
+  if (failure)
+    client.log('request.failed', { level: 'error', props: { route: `/api${route}`, status } });
   if (endpoint) {
     client.record({
       method: request.method,
       route: `/api${endpoint}`,
-      status_code: response?.status ?? 500,
+      status_code: status,
       duration_ms: durationMs,
     });
   }

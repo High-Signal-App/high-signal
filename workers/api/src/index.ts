@@ -2,10 +2,14 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { app, type Env } from './app';
 import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
-import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
+import {
+  handlePublicApiCache,
+  isPublicCacheRequest,
+  publicApiCrawlerResponse,
+} from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
-import { dispatchDueWorkflows, workflowsDueAt } from './lib/workflow-scheduler';
-import { ensureBriefSnapshotForValidation } from './routes/brief';
+import { dispatchDueWorkflows } from './lib/workflow-scheduler';
+import { precomputeUnpublishedBrief } from './routes/brief';
 import { observeApiRequest } from './app-health';
 
 async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContext) {
@@ -44,37 +48,39 @@ export class PublicApi extends WorkerEntrypoint<Env> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const crawlerResponse = publicApiCrawlerResponse(request);
+    if (crawlerResponse) return crawlerResponse;
     if (isPublicCacheRequest(request) && ctx?.exports?.PublicApi) {
       return ctx.exports.PublicApi.fetch(request);
     }
     return handleApiRequest(request, env, ctx);
   },
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    // The daily publishing workflow rebuilds the Brief after ingest. The
-    // validator gets one recovery attempt if the publisher missed the edition.
-    const scheduledAt = new Date(event.scheduledTime);
+    // Keep the public brief warm and use Cloudflare's reliable half-hour clock
+    // as the control plane for GitHub-hosted ingestion. Dispatching remains
+    // fail-closed until the repository-scoped token is explicitly provisioned.
+    ctx.waitUntil(
+      precomputeUnpublishedBrief(env)
+        .then((result) => {
+          if (result && !result.globalPublished) {
+            console.error('[cron] global brief precompute did not publish', result);
+          }
+        })
+        .catch((err) => console.error('[cron] brief precompute failed:', err))
+    );
     // Keeps `/data/sources` and `/data/sources/:id` off the whole-table
     // aggregate they used to recompute per cache miss. The rebuild is skipped
     // whenever it would produce the identical answer, so a quiet half hour
     // costs two bounded probes rather than a 440k-row scan.
     ctx.waitUntil(
-      refreshEventsSourceRollup(env, db(env.DB), scheduledAt)
+      refreshEventsSourceRollup(env, db(env.DB), new Date(event.scheduledTime))
         .then((result) => {
           if (result.rebuilt) console.log('[cron] events rollup rebuilt', result);
         })
         .catch((err) => console.error('[cron] events rollup refresh failed:', err))
     );
     ctx.waitUntil(
-      (async () => {
-        if (workflowsDueAt(scheduledAt).some((workflow) => workflow.purpose === 'validate')) {
-          try {
-            await ensureBriefSnapshotForValidation(env);
-          } catch (error) {
-            console.error('[cron] daily Brief recovery failed:', error);
-          }
-        }
-        return dispatchDueWorkflows(env, scheduledAt);
-      })()
+      dispatchDueWorkflows(env, new Date(event.scheduledTime))
         .then((results) => {
           for (const result of results) {
             if (result.status === 'failed')

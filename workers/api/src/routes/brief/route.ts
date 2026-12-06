@@ -14,7 +14,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { desc, sql } from 'drizzle-orm';
+import { desc, gte, sql } from 'drizzle-orm';
 import {
   buildBriefEditionReceipt,
   categoryStatesForSnapshot,
@@ -567,6 +567,31 @@ async function precomputeBriefRegion(
   }
 }
 
+/** Cron can leave all five indexed API candidates alone after their static edition is live. */
+export async function precomputeUnpublishedBrief(env: {
+  DB: D1Database;
+  BRIEF_CACHE?: KVNamespace;
+}) {
+  if (env.BRIEF_CACHE) {
+    const today = istDay();
+    try {
+      if ((await env.BRIEF_CACHE.get('brief:verified-static-day:v1')) === today) {
+        const placeholders = PRECOMPUTED_REGIONS.map(() => '?').join(',');
+        const { results } = await env.DB.prepare(
+          `SELECT region FROM daily_brief_snapshots WHERE date=? AND region IN (${placeholders})`
+        )
+          .bind(today, ...PRECOMPUTED_REGIONS)
+          .all<{ region: Region }>();
+        const present = new Set(results.map((row) => row.region));
+        if (PRECOMPUTED_REGIONS.every((region) => present.has(region))) return null;
+      }
+    } catch (error) {
+      console.warn('[cron] unable to confirm published Brief candidates', error);
+    }
+  }
+  return precomputeBriefSnapshots(env);
+}
+
 export async function precomputeBriefSnapshots(env: {
   DB: D1Database;
   BRIEF_CACHE?: KVNamespace;
@@ -597,17 +622,6 @@ export async function precomputeBriefSnapshots(env: {
   };
 }
 
-/** Preserve a daily recovery path without rebuilding the edition on every clock tick. */
-export async function ensureBriefSnapshotForValidation(env: {
-  DB: D1Database;
-  BRIEF_CACHE?: KVNamespace;
-}): Promise<void> {
-  const current = await tryGetPrecomputedSnapshot(db(env.DB), istDay(), 'global');
-  if (current && buildDailyBriefReceipt(current).publishable) return;
-  const result = await precomputeBriefSnapshots(env);
-  if (!result.globalPublished) throw new Error('global Brief recovery did not publish');
-}
-
 /**
  * GET /brief/dates — list all dates that have at least one precomputed
  * brief snapshot. Used by the archive index page to render the list of
@@ -622,6 +636,7 @@ briefRoute.get('/dates', async (c) => {
       c.env.TURNSTILE_SECRET
     );
     if (historyGranted) c.header('Cache-Control', 'private, no-store');
+    const now = new Date();
     const rows = await database
       .select({
         date: schema.dailyBriefSnapshots.date,
@@ -632,6 +647,7 @@ briefRoute.get('/dates', async (c) => {
         >`max(case when ${schema.dailyBriefSnapshots.region} = 'global' then ${schema.dailyBriefSnapshots.briefJson} end)`,
       })
       .from(schema.dailyBriefSnapshots)
+      .where(historyGranted ? undefined : gte(schema.dailyBriefSnapshots.date, istDay(now, -1)))
       // d1-scan: reviewed-unbounded issue=#145 reason=one row per day-region with a 500-date response ceiling
       .groupBy(schema.dailyBriefSnapshots.date)
       .orderBy(desc(schema.dailyBriefSnapshots.date))
@@ -639,7 +655,7 @@ briefRoute.get('/dates', async (c) => {
 
     return c.json({
       dates: rows
-        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date))
+        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date, now))
         .map((r) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {

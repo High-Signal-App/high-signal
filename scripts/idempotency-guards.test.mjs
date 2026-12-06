@@ -36,10 +36,11 @@ assert.ok(
   'admin /admin/quotes must onConflictDoNothing on marketQuotes.id — hour-bucket dedup'
 );
 
-// 3. source_documents.raw_hash has an index (dedupes re-fetches of the same URL)
+// 3. Each document key identifies one retained document. Different keys may share a content hash.
 assert.ok(
-  /index\(["']source_documents_raw_hash_idx["']\)\.on\(t\.rawHash\)/.test(schema),
-  'source_documents.raw_hash must have an index — re-fetches dedupe'
+  /uniqueIndex\(["']source_documents_document_key_idx["']\)\.on\(t\.documentKey\)/.test(schema) &&
+    /target:\s*schema\.sourceDocuments\.documentKey/.test(admin),
+  'source document retries must upsert on the unique document key'
 );
 
 // 4. signals are append-only (no edit path). Verify the admin route has no

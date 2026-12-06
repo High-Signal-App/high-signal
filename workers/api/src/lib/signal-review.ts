@@ -1,4 +1,3 @@
-import { sourceDocumentText } from './source-document-text';
 import {
   canonicalSourceUrl,
   isContextOnlyEvidenceSource,
@@ -34,7 +33,7 @@ export async function loadSignalReviewEvidence(
       .select({
         id: schema.sourceDocuments.id,
         canonicalUrl: schema.sourceDocuments.canonicalUrl,
-        rawText: sourceDocumentText,
+        rawText: schema.sourceDocuments.rawText,
         source: schema.sourceDocuments.source,
         parsedFields: sql<string | null>`${schema.sourceDocuments.parsedFields}`,
       })

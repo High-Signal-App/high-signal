@@ -1,28 +1,28 @@
-import { handleCachedRenderedMarkdown, resolvePublicMarkdownTarget } from './agent-edge.mjs';
+import { handleCachedMarkdownDocument, resolvePublicMarkdownTarget } from './agent-edge.mjs';
 import { publicRecordDocument, publicRecordId } from './public-record-document.mjs';
 import { hasAuthCookie } from './worker-cache-policy.mjs';
 
 export async function handlePublicRecordMarkdown(request, env, ctx, { cache, cacheBuildId } = {}) {
   const target = resolvePublicMarkdownTarget(request);
   if (!target || !/^\/data\/records\/[^/]+$/.test(target.publicPath)) return null;
-  return handleCachedRenderedMarkdown(
+  return handleCachedMarkdownDocument(
     request,
     async () => {
       const id = publicRecordId(target.publicPath);
-      if (!id) return Response.json({ error: 'not_found' }, { status: 404 });
-      if (!env?.API) return Response.json({ error: 'source_unavailable' }, { status: 503 });
+      if (!id) return null;
+      if (!env?.API) throw new Error('Public record source unavailable');
       const response = await env.API.fetch(
         new Request(`https://api/data/records/${encodeURIComponent(id)}`, {
           headers: { Accept: 'application/json' },
         })
       );
-      if (response.status === 404) return Response.json({ error: 'not_found' }, { status: 404 });
+      if (response.status === 404) return null;
       if (
         !response.ok ||
         !(response.headers.get('content-type') ?? '').includes('application/json')
       )
-        return Response.json({ error: 'source_unavailable' }, { status: 503 });
-      return Response.json(await publicRecordDocument(target.publicPath, await response.json()));
+        throw new Error('Public record source unavailable');
+      return publicRecordDocument(target.publicPath, await response.json());
     },
     {
       cache,

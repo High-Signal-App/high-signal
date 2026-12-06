@@ -1,11 +1,15 @@
 import { createAppHealthClient } from '@saas-maker/app-health';
 import { createTrafficSummary } from '@high-signal/shared';
-import { createWorkerHealthBuffer } from '@high-signal/shared/worker-health-buffer.mjs';
+import {
+  createRouteFailureSampler,
+  createWorkerHealthBuffer,
+} from '@high-signal/shared/worker-health-buffer.mjs';
 import { publicRouteDescriptor } from './public-route-registry.mjs';
 import { cacheSummaryProps } from './cache-summary.mjs';
 
 const ENDPOINT = 'https://ingest.sassmaker.com/v1/ingest';
 const summarizeTraffic = createTrafficSummary();
+const shouldReportFailure = createRouteFailureSampler();
 const buffer = createWorkerHealthBuffer(createAppHealthClient);
 export function normalizeWebRoute(pathname) {
   const path = pathname.replace(/\/+$/, '') || '/';
@@ -22,19 +26,29 @@ export function normalizeWebRoute(pathname) {
   return null;
 }
 
+function webRouteObservation(request, response, env) {
+  const status = response?.status ?? 500;
+  const measure = env.APP_HEALTH_ENDPOINT_TELEMETRY === '1';
+  if (response?.headers.has('x-high-signal-guard') || (!measure && status < 500))
+    return { endpoint: null, failure: null, status };
+  const route = normalizeWebRoute(new URL(request.url).pathname);
+  return {
+    endpoint: measure ? route : null,
+    failure: status >= 500 && shouldReportFailure(route) ? route : null,
+    status,
+  };
+}
+
 export function observeWebRequest(request, response, startedAt, env, ctx, cacheSummary = null) {
+  if (response?.headers.get('x-high-signal-guard') === 'static-only-crawler') return;
   const diagnostics = env?.APP_HEALTH_DIAGNOSTICS === '1';
   const summary = diagnostics ? summarizeTraffic(request) : null;
   const cache = diagnostics ? cacheSummaryProps(cacheSummary) : null;
-  // Rejected bursts still enter the bounded traffic summary. Do not turn
-  // every cheap rejection into another Worker invocation and D1 write.
-  const route =
-    env?.APP_HEALTH_ENDPOINT_TELEMETRY === '1' && !response?.headers.has('x-high-signal-guard')
-      ? normalizeWebRoute(new URL(request.url).pathname)
-      : null;
   const key =
     typeof env?.APP_HEALTH_INGEST_KEY === 'string' ? env.APP_HEALTH_INGEST_KEY.trim() : '';
-  if (!key || (!route && !summary && !cache)) return;
+  if (!key) return;
+  const { endpoint, failure, status } = webRouteObservation(request, response, env);
+  if (!endpoint && !summary && !cache && !failure) return;
   try {
     const client = buffer.client(env, {
       key,
@@ -48,11 +62,13 @@ export function observeWebRequest(request, response, startedAt, env, ctx, cacheS
       requestTimeoutMs: 1000,
       disableTimer: true,
     });
-    if (route)
+    if (failure)
+      client.log('request.failed', { level: 'error', props: { route: failure, status } });
+    if (endpoint)
       client.record({
         method: request.method,
-        route,
-        status_code: response?.status || 500,
+        route: endpoint,
+        status_code: status,
         duration_ms: Math.max(0, Math.round(Date.now() - startedAt)),
       });
     if (summary)

@@ -227,11 +227,6 @@ try {
     VALUES ('rss-first','techmeme','https://forbes.com/ambiguous','first-receipt',1,'first','RSS metadata',1),
     ('news-second','news','https://forbes.com/ambiguous','second-receipt',1,'second','Original report',1),
     ('masked-marker','news','https://forbes.com/masked','masked-receipt',1,'marker','Techmeme permalink: https://www.techmeme.com/261024/p1',1)`);
-  database.exec(`INSERT INTO events
-    (id,source,source_url,published_at,content,raw_hash,source_document_id,ingested_at)
-    SELECT 'marker-event',source,canonical_url,1,raw_text,'marker-event',id,1
-    FROM source_documents WHERE id='masked-marker';
-    UPDATE source_documents SET raw_text=NULL,raw_text_event_id='marker-event' WHERE id='masked-marker'`);
   for (const [slug, url, documentKey, expectedDoc] of [
     ['same-url-exact-receipt', 'https://www.forbes.com/ambiguous', '', 'rss-first'],
     ['explicit-marker-masked', 'https://www.forbes.com/masked', 'masked-receipt', 'masked-marker'],

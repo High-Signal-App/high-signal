@@ -61,7 +61,7 @@
         "type": "worker-dispatch",
         "cron": "30 2 * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-ingest.yml",
       "runtime": "github-actions-ubuntu",
@@ -200,7 +200,7 @@
         "type": "worker-dispatch",
         "cron": "*/30 * * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-digg.yml",
       "runtime": "github-actions-ubuntu",
@@ -214,7 +214,7 @@
       "idempotency": {
         "mechanism": "server-enforced 10-minute feed refresh guard + short_id current-record key + snapshot observation unique indexes",
         "watermark": "digg_feed_state.last_retrieved_at per documented feed",
-        "deduplicationEvidence": "digg_clusters primary key short_id; digg_feed_snapshots_observation_idx"
+        "deduplicationEvidence": "digg_clusters primary key short_id; digg_feed_snapshots_observation_idx; digg_cluster_snapshots_observation_idx"
       },
       "freshness": {
         "windowHours": 1,
@@ -230,7 +230,7 @@
       },
       "evidence": {
         "lifecycleTable": "digg_feed_state",
-        "snapshotTables": "digg_feed_snapshots",
+        "snapshotTables": "digg_feed_snapshots, digg_cluster_snapshots",
         "adminEndpoint": "/admin/digg/status, /admin/digg"
       },
       "acceptedExceptions": [
@@ -245,7 +245,7 @@
         "type": "worker-dispatch",
         "cron": "*/30 * * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-mts.yml",
       "runtime": "github-actions-ubuntu",
@@ -291,7 +291,7 @@
         "type": "worker-dispatch",
         "cron": "17 0 * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-reddit-archive.yml",
       "runtime": "github-actions-ubuntu; optional labelled self-hosted macOS ARM64 runner on manual dispatch",
@@ -337,7 +337,7 @@
         "type": "worker-dispatch",
         "cron": "30 3 * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-publish.yml",
       "runtime": "github-actions-ubuntu",
@@ -381,7 +381,7 @@
         "type": "worker-dispatch",
         "cron": "0 4 * * *",
         "tz": "UTC",
-        "schedulerJob": "worker-cron-dispatch"
+        "schedulerJob": "worker-cron-brief-precompute"
       },
       "workflowFile": ".github/workflows/cron-validate-brief.yml",
       "runtime": "github-actions-ubuntu",
@@ -628,8 +628,8 @@
       "acceptedExceptions": []
     },
     {
-      "id": "worker-cron-dispatch",
-      "kind": "dispatch",
+      "id": "worker-cron-brief-precompute",
+      "kind": "precompute-and-dispatch",
       "owner": "sarthak",
       "trigger": {
         "type": "worker-cron",
@@ -638,7 +638,7 @@
       },
       "workflowFile": "workers/api/wrangler.toml [triggers]",
       "runtime": "cloudflare-worker",
-      "command": "refreshEventsSourceRollup + fail-closed dispatchDueWorkflows (workers/api/src/index.ts scheduled handler)",
+      "command": "precomputeBriefSnapshots + fail-closed dispatchDueWorkflows (workers/api/src/index.ts scheduled handler)",
       "workingDirectory": "workers/api",
       "bounds": {
         "timeoutMinutes": 0,
@@ -647,24 +647,24 @@
         "cpuMsLimit": 30000
       },
       "idempotency": {
-        "mechanism": "events rollup cursor; workflow_dispatches primary key by workflow + UTC slot",
-        "watermark": "events_rollup_state.refreshed_at; workflow_dispatches.slot_at",
-        "deduplicationEvidence": "packages/db/migrations/0024_workflow_dispatches.sql; packages/db/migrations/0027_events_rollup_cursor.sql"
+        "mechanism": "daily_brief_snapshots upsert by (date); workflow_dispatches primary key by workflow + UTC slot",
+        "watermark": "daily_brief_snapshots.date; workflow_dispatches.slot_at",
+        "deduplicationEvidence": "packages/db/migrations/0013_brief_snapshots.sql; packages/db/migrations/0024_workflow_dispatches.sql"
       },
       "freshness": {
         "windowHours": 1,
-        "evidenceSource": "workflow_dispatches.slot_at"
+        "evidenceSource": "daily_brief_snapshots.updated_at"
       },
       "outputExpectation": {
-        "minDispatches": 0,
+        "minSnapshots": 0,
         "zeroOutputIsFailure": false
       },
       "failureDestination": {
-        "durableState": "Worker error logs and workflow_dispatches status/error",
+        "durableState": "console.error in Worker logs; stale daily_brief_snapshots; workflow_dispatches status/error",
         "notification": "cloudflare observability (head_sampling_rate 0.1)"
       },
       "evidence": {
-        "lifecycleTable": "events_rollup_state, workflow_dispatches",
+        "lifecycleTable": "daily_brief_snapshots, workflow_dispatches",
         "observability": "workers/api/wrangler.toml [observability]"
       },
       "acceptedExceptions": [

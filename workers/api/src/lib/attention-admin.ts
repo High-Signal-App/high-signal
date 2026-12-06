@@ -1,4 +1,3 @@
-import { sourceDocumentTextSql } from './source-document-text';
 import { isContextOnlyEvidenceSource } from '@high-signal/shared';
 
 type AttentionTable = 'digg_clusters' | 'mts_situations';
@@ -243,7 +242,7 @@ export async function retainedEvidenceCandidates(
   const tokens = evidenceSearchTokens(title);
   if (tokens.length === 0) return [];
   const exclusions = excludedSourcePatterns.map(() => 'e.source NOT LIKE ?').join(' AND ');
-  const retainedText = `coalesce(nullif(${sourceDocumentTextSql('s')},''),e.content)`;
+  const retainedText = "coalesce(nullif(s.raw_text,''),e.content)";
   const rows = await d1
     .prepare(
       `SELECT e.source_url, e.title, ${retainedText} AS content, e.published_at, e.source,

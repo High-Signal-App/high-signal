@@ -8,8 +8,6 @@ import {
   retainedTextExplanation,
 } from './src/lib/retained-record.ts';
 
-const SHELL_PATH = '/_private/reader/record-shell.reader';
-
 export function publicRecordHtmlSelection(request) {
   if (
     !['GET', 'HEAD'].includes(request.method) ||
@@ -48,14 +46,6 @@ async function recordState(env, id) {
   }
 }
 
-async function cachedResponse(cache, key) {
-  try {
-    return await cache?.match(key);
-  } catch {
-    return undefined;
-  }
-}
-
 async function cachedRecordResponse(cache, key) {
   try {
     return { response: await cache?.match(key), failed: false };
@@ -89,27 +79,6 @@ function setRecordAttribute(element, name, value) {
     name,
     value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   );
-}
-
-async function recordShell(env, cache, ctx, origin, buildId) {
-  const key = new Request(`${origin}/_private/reader-cache/${buildId}/record-shell`);
-  const cached = await cachedResponse(cache, key);
-  const response =
-    cached ?? (await env.ASSETS.fetch(new Request(`https://assets.local${SHELL_PATH}`)));
-  if (response.status !== 200) return null;
-  const shell = await response.text();
-  // Fixed build output, never a live reader page or a fallback asset document.
-  if (shell.length > 262_144 || !shell.includes('data-record-reader="v1"')) return null;
-  if (!cached)
-    storeResponse(
-      cache,
-      key,
-      new Response(shell, {
-        headers: { 'Cache-Control': 'public, max-age=86400' },
-      }),
-      ctx
-    );
-  return shell;
 }
 
 function safeSourceUrl(value) {
@@ -208,7 +177,7 @@ export async function handlePublicRecordHtml(
   request,
   env,
   ctx,
-  { cache, cacheBuildId, onCacheOutcome, onPutOutcome } = {}
+  { cache, cacheBuildId, shell, onCacheOutcome, onPutOutcome } = {}
 ) {
   const selected = publicRecordHtmlSelection(request);
   if (!selected) return null;
@@ -226,8 +195,8 @@ export async function handlePublicRecordHtml(
     if (request.method === 'HEAD') await cached.body?.cancel();
     return new Response(request.method === 'HEAD' ? null : cached.body, { headers });
   }
-  const shell = await recordShell(env, cache, ctx, origin, cacheBuildId).catch(() => null);
-  if (!shell) return null; // An incomplete deployment retains the existing reader.
+  // The release embeds its validated Astro template. Record data still comes from the public API.
+  if (typeof shell !== 'string' || !shell.includes('data-record-reader="v1"')) return null;
   const { state, record } = await recordState(env, selected.id);
   onCacheOutcome?.({ state, method: request.method, hit: false, matchError });
   const headers = new Headers({

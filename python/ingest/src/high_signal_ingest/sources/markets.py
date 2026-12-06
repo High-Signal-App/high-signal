@@ -484,7 +484,7 @@ def fetch_all(
 ) -> tuple[list[Event], list[dict]]:
     """Run all four scopes: Polymarket (keyword + firehose), Manifold, Kalshi.
 
-    Returns (events, quotes). Failures in one source are logged and skipped;
+    Returns all source events and entity-linked quotes. Failures are logged and skipped;
     the others still run.
     """
     events: list[Event] = []
@@ -502,7 +502,7 @@ def fetch_all(
         # surface a hot Polymarket market — keep the first only).
         for q in qs:
             key = (q["source"], q["marketId"])
-            if key in seen_quote_ids:
+            if not q.get("entityId") or key in seen_quote_ids:
                 continue
             seen_quote_ids.add(key)
             quotes.append(q)

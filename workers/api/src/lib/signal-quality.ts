@@ -1,4 +1,3 @@
-import { sourceDocumentText } from './source-document-text';
 import {
   assessSignalQuality,
   canonicalSourceUrl,
@@ -63,7 +62,7 @@ export async function sourceAwareEvidenceLinks(
         id: schema.sourceDocuments.id,
         canonicalUrl: schema.sourceDocuments.canonicalUrl,
         source: schema.sourceDocuments.source,
-        rawText: sourceDocumentText,
+        rawText: schema.sourceDocuments.rawText,
         parsedFields: sql<string | null>`${schema.sourceDocuments.parsedFields}`,
       })
       .from(schema.sourceDocuments)

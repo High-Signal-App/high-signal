@@ -1,4 +1,3 @@
-import { sourceDocumentTextSql } from './source-document-text';
 import { canonicalSourceUrl, type ClaimEvidenceLink } from '@high-signal/shared';
 import { z } from 'zod';
 import { generateChatCompletion, type ChatCompletionOptions } from './ai-client';
@@ -173,14 +172,14 @@ async function researchDocuments(
   const rows = await d1
     .prepare(
       `SELECT e.id AS record_id,e.source,e.source_url,e.title,e.published_at,
-       s.id,s.raw_hash,s.parsed_fields,substr(coalesce(${sourceDocumentTextSql('s')},e.content),1,8000) AS text
+       s.id,s.raw_hash,s.parsed_fields,substr(coalesce(s.raw_text,e.content),1,8000) AS text
      FROM events e INNER JOIN source_documents s ON s.id=e.source_document_id
      WHERE e.published_at >= ? AND e.published_at <= unixepoch()
        AND (e.source LIKE 'news:%' OR e.source='ir' OR e.source LIKE 'ir:%' OR e.source LIKE 'us-gov%')
        AND (${matches.join(' OR ')})
      ORDER BY (${matches.map((term) => `CASE WHEN ${term} THEN 1 ELSE 0 END`).join('+')}) DESC,
-       CASE WHEN lower(e.title || ' ' || substr(coalesce(${sourceDocumentTextSql('s')},e.content,''),1,1500)) LIKE '%survey%'
-       OR lower(e.title || ' ' || substr(coalesce(${sourceDocumentTextSql('s')},e.content,''),1,1500)) LIKE '%study%' THEN 1 ELSE 0 END DESC,
+       CASE WHEN lower(e.title || ' ' || substr(coalesce(s.raw_text,e.content,''),1,1500)) LIKE '%survey%'
+       OR lower(e.title || ' ' || substr(coalesce(s.raw_text,e.content,''),1,1500)) LIKE '%study%' THEN 1 ELSE 0 END DESC,
        e.published_at DESC LIMIT 60`
     )
     .bind(

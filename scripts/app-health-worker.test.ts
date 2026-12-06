@@ -23,14 +23,53 @@ async function main() {
   };
   try {
     observeWebRequest(
+      new Request('https://highsignal.app/brief/2026-12-04', {
+        headers: { 'User-Agent': 'Googlebot' },
+      }),
+      new Response(null, {
+        status: 403,
+        headers: { 'x-high-signal-guard': 'static-only-crawler' },
+      }),
+      Date.now(),
+      {
+        APP_HEALTH_INGEST_KEY: 'test-key',
+        APP_HEALTH_DIAGNOSTICS: '1',
+        APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+      },
+      { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
+    );
+    assert.equal(
+      deliveries.length,
+      0,
+      'blocked crawlers produce no endpoint or diagnostic telemetry'
+    );
+    assert.equal(sent.length, 0);
+    observeWebRequest(
       new Request('https://highsignal.app/health'),
-      new Response(null, { status: 503 }),
+      new Response(null, { status: 200 }),
       Date.now() - 10,
       { APP_HEALTH_INGEST_KEY: 'test-key' },
       { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
     );
     assert.equal(deliveries.length, 0, 'default request observation sends no telemetry');
     assert.equal(sent.length, 0);
+
+    const errorEnv = { APP_HEALTH_INGEST_KEY: 'test-key' };
+    for (const slug of ['one', 'two']) {
+      observeWebRequest(
+        new Request(`https://highsignal.app/signals/${slug}?private=1`),
+        new Response(null, { status: 503 }),
+        Date.now(),
+        errorEnv,
+        { waitUntil: (p: Promise<unknown>) => deliveries.push(p) }
+      );
+    }
+    await Promise.all(deliveries);
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].url.endsWith('/v1/logs'));
+    assert.deepEqual(sent[0].body.logs[0].props, { route: '/web/signals/:param', status: 503 });
+    assert.equal(sent[0].body.logs[0].level, 'error');
+    assert.equal(sent[0].body.logs[0].event, 'request.failed');
 
     sent.length = 0;
     deliveries.length = 0;

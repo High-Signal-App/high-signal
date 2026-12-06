@@ -109,3 +109,5 @@ fixture pins App Health commit `7354336`; it tests the integration offline and
 must not be mistaken for proof of the currently deployed collector.
 
 Browser command: `PLAYWRIGHT_HOST='[::1]' PLAYWRIGHT_PORT=4318 pnpm --filter @high-signal/web exec playwright test e2e/app-health.spec.ts`.
+
+With an ingest key, an allowlisted route returning a server error emits a `request.failed` error log with its route template and status. Each Worker isolate emits at most one such log per route per five minutes. Guard rejections and unknown paths are excluded.

@@ -1,4 +1,3 @@
-import { sql } from 'drizzle-orm';
 import {
   sqliteTable,
   text,
@@ -7,8 +6,6 @@ import {
   index,
   primaryKey,
   uniqueIndex,
-  check,
-  type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 
 function mutableTimestamps() {
@@ -111,7 +108,6 @@ export const sourceDocuments = sqliteTable(
     publishedAt: integer('published_at', { mode: 'timestamp' }),
     rawHash: text('raw_hash').notNull(),
     rawText: text('raw_text'),
-    rawTextEventId: text('raw_text_event_id').references((): AnySQLiteColumn => events.id),
     rawJson: text('raw_json', { mode: 'json' }),
     parsedFields: text('parsed_fields', { mode: 'json' }),
     createdAt: integer('created_at', { mode: 'timestamp' })
@@ -120,17 +116,8 @@ export const sourceDocuments = sqliteTable(
   },
   (t) => [
     uniqueIndex('source_documents_document_key_idx').on(t.documentKey),
-    index('source_documents_raw_hash_idx').on(t.rawHash),
-    index('source_documents_source_idx').on(t.source),
     index('source_documents_url_idx').on(t.canonicalUrl),
     index('source_documents_fetched_idx').on(t.fetchedAt),
-    index('source_documents_raw_text_event_idx')
-      .on(t.rawTextEventId)
-      .where(sql`${t.rawTextEventId} IS NOT NULL`),
-    check(
-      'source_documents_raw_text_storage_ck',
-      sql`${t.rawTextEventId} IS NULL OR ${t.rawText} IS NULL`
-    ),
   ]
 );
 

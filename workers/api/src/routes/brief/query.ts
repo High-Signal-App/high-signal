@@ -2,7 +2,6 @@
  * Daily brief D1 queries: public sections, snapshots, and feeds.
  */
 
-import { sourceDocumentText } from '../../lib/source-document-text';
 import { and, asc, desc, eq, inArray, gte, lt, isNull, sql } from 'drizzle-orm';
 import {
   assessSignalQuality,
@@ -892,7 +891,7 @@ export async function buildNews(
         ingestedAt: schema.events.ingestedAt,
         title: schema.events.title,
         content: schema.events.content,
-        retainedText: sourceDocumentText,
+        retainedText: schema.sourceDocuments.rawText,
         discussionUrl: sql<unknown>`case when json_valid(${schema.sourceDocuments.parsedFields})
           then json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl') end`,
         primaryEntityId: schema.events.primaryEntityId,

@@ -1,4 +1,3 @@
-import { sourceDocumentText } from '../lib/source-document-text';
 import { Hono, type Context } from 'hono';
 import { and, desc, eq, gte, inArray, like, lt, or, type SQL, sql } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
@@ -111,7 +110,7 @@ async function loadMaterialEvidenceInputReceipt(
  * one definition is what makes the rollup-backed answer provably the same
  * answer as the live aggregate rather than a re-derivation of it.
  */
-function sourceMatch(id: string, column: SQLiteColumn = schema.events.source) {
+function sourceMatch(id: string, column: SQLiteColumn | SQL = schema.events.source) {
   if (id === 'china-news') {
     return or(like(column, 'china-news:%'), like(column, 'news:china-news-%'));
   }
@@ -120,11 +119,35 @@ function sourceMatch(id: string, column: SQLiteColumn = schema.events.source) {
   }
   const aliases = SOURCE_QUERY_ALIASES[id] ?? [id];
   const conditions = aliases.flatMap((alias) => [
-    eq(column, alias),
+    sql`${column} = ${alias}`,
     like(column, `${alias}:%`),
     sql`${column} GLOB ${`${alias}_*`}`,
   ]);
   return or(...conditions);
+}
+
+/**
+ * GDELT history can sit months behind the newest unrelated event. Find its
+ * current maximum with index seeks before walking the publication index. Both
+ * lookups share one SQLite snapshot, including new sources and future dates.
+ * All spellings matched by this family start with ASCII G or g. Stop after
+ * 257 distinct-name steps and use the global maximum if the budget fills.
+ */
+function gdeltPublicationCeiling() {
+  const matchesName = sourceMatch('gdelt', sql`names.source`);
+  return sql<number>`(
+    WITH RECURSIVE initials(lo, hi) AS (VALUES ('G', 'H'), ('g', 'h')),
+    names(source, hi) AS (
+      SELECT (SELECT min(source) FROM events WHERE source >= lo AND source < hi), hi FROM initials
+      UNION ALL
+      SELECT (SELECT min(e.source) FROM events e WHERE e.source > names.source AND e.source < names.hi), hi
+      FROM names WHERE source IS NOT NULL LIMIT 257
+    )
+    SELECT CASE WHEN count(*) = 257 THEN (SELECT max(published_at) FROM events)
+      ELSE max(CASE WHEN ${matchesName}
+        THEN (SELECT max(e.published_at) FROM events e WHERE e.source = names.source) END)
+    END FROM names
+  )`;
 }
 
 function dayRange(date: string | undefined) {
@@ -940,6 +963,20 @@ dataRoute.get('/sources/:id', async (c) => {
   });
 
   const cursorFilter = cursor ? keysetAfter(cursor) : undefined;
+  // Only a stale, unfiltered GDELT scan pays for the ceiling lookup. The
+  // rollup selects the plan; it never bounds which live events can be read.
+  const staleGdeltScan =
+    id === 'gdelt' &&
+    !SOURCE_QUERY_ALIASES[id] &&
+    total > SEEK_PLAN_MAX_ROWS &&
+    offset <= 500 &&
+    candidates === null &&
+    !range &&
+    !sourceFilter &&
+    !cursor &&
+    futureCount === 0 &&
+    latestObservedAt > 0 &&
+    latestObservedAt < Math.floor(Date.now() / 1000) - 7 * 86400;
   // One extra row decides `hasMore` exactly, instead of inferring it from a
   // `total` the rollup may have computed up to 30 minutes ago.
   const rows = await stage<SourceEventPageRow[]>('event_page', async () =>
@@ -959,7 +996,15 @@ dataRoute.get('/sources/:id', async (c) => {
             publishedAt: schema.events.publishedAt,
           })
           .from(schema.events)
-          .where(cursorFilter ? and(access, cursorFilter) : access)
+          .where(
+            and(
+              access,
+              cursorFilter,
+              staleGdeltScan
+                ? sql`${schema.events.publishedAt} <= ${gdeltPublicationCeiling()}`
+                : undefined
+            )
+          )
           // `id` is the unique tiebreaker. Without it a `LIMIT` over `published_at`
           // alone is not a well-defined window and pages overlap inside tie blocks.
           .orderBy(desc(schema.events.publishedAt), desc(schema.events.id))
@@ -1225,7 +1270,7 @@ dataRoute.get('/records/:id', async (c) => {
         entityName: schema.entities.name,
         publishedAt: schema.events.publishedAt,
         ingestedAt: schema.events.ingestedAt,
-        retainedText: sourceDocumentText,
+        retainedText: schema.sourceDocuments.rawText,
         documentFetchedAt: schema.sourceDocuments.fetchedAt,
         documentHash: schema.sourceDocuments.rawHash,
         discussionUrl: sql<unknown>`case when json_valid(${schema.sourceDocuments.parsedFields})
