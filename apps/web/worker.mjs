@@ -39,7 +39,7 @@ const serve = withTiming(async (request, env, ctx, state) => {
   if (url.pathname === '/api/reader-build' && request.method === 'GET') {
     return Response.json(READER_BUILD, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const dated = datedBriefResponse(request);
+  const dated = await datedBriefResponse(request);
   if (dated) return dated;
   const docs = await handlePublicDocs(request, env.ASSETS);
   if (docs) return docs;

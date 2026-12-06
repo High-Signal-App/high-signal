@@ -246,7 +246,7 @@ async function liveRoutes() {
     if (verdict.eligible) {
       routes.push(
         route(
-          `/daily/edition/${day.date}/global`,
+          `/brief/${day.date}`,
           `Daily Brief — ${day.date}`,
           'Public Daily Brief with cited evidence.',
           day.computedAt

@@ -72,7 +72,7 @@ function SignalDay({
           </p>
         </div>
         <a
-          href={`/daily/edition/${day}/global`}
+          href={`/brief/${day}`}
           className="font-mono text-[10px] tracking-[0.14em] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
         >
           read brief →
@@ -98,7 +98,7 @@ function SignalDay({
           title="no verified signals"
           description="No signal cleared the evidence and materiality gates for this day."
           primaryAction={
-            <a href={`/daily/edition/${day}/global`} className="underline">
+            <a href={`/brief/${day}`} className="underline">
               read brief →
             </a>
           }

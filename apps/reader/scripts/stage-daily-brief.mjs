@@ -55,9 +55,9 @@ for (const { day, brief } of input.entries) {
     throw new Error(`Incorrect dated Markdown: ${day}/${brief.region}`);
   }
   dated.push({
+    day,
     date: brief.editionDate,
     region: brief.region,
-    html: resolve(build, relative),
     markdown,
   });
 }
@@ -75,12 +75,9 @@ for (const path of [
 ]) {
   cpSync(resolve(build, path), resolve(daily, path), { recursive: true });
 }
-// Every deployment replaces the whole directory, so only two verified dates exist.
-for (const { date, region, html, markdown } of dated) {
-  const dir = resolve(daily, 'edition', date);
-  mkdirSync(dir, { recursive: true });
-  cpSync(html, resolve(dir, `${region}.html`));
-  cpSync(markdown, resolve(dir, `${region}.md`));
+// Only rolling URLs are public, including when a later publication is delayed.
+for (const { day, region, markdown } of dated) {
+  cpSync(markdown, resolve(daily, day, `${region}.md`));
 }
 cpSync(resolve(build, 'reader-artifacts/brief/today/global.md'), resolve(daily, 'index.md'));
 writeFileSync(resolve(daily, 'published.json'), JSON.stringify({ editionDate: input.editionDay }));
@@ -90,11 +87,12 @@ writeFileSync(
 );
 writeFileSync(
   resolve(output, '_headers'),
-  "/daily/edition/*\n  Cache-Control: private, no-store\n/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n" +
+  "/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n" +
+    `/daily/\n  X-Brief-Edition: ${input.editionDay}\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n  X-Brief-Edition: ${input.editionDay}\n` +
     dated
       .map(
-        ({ date, region }) =>
-          `/daily/edition/${date}/${region}.md\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`
+        ({ day, date, region }) =>
+          `/daily/${day}/${region}\n  X-Brief-Edition: ${date}\n/daily/${day}/${region}.md\n  X-Brief-Edition: ${date}\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`
       )
       .join('')
 );
