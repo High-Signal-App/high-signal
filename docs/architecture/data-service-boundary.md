@@ -293,3 +293,52 @@ Use the preserved payloads to improve replay and de-duplication:
 
 Do not extract a new service before those steps prove the raw payload store helps
 with replay, dedupe, or insight generation.
+
+### Offline historical object format
+
+The offline builder reads a completed, checkpointed SQLite snapshot containing
+`events`, `entities` and `source_documents`. Its output includes private
+evidence text. Choose a new directory outside the checkout on owner-controlled
+storage. Run `python3 scripts/build-historical-objects.py INPUT.sqlite OUTPUT`.
+The command reads the input and creates one immutable generation. A failed
+attempt can leave an incomplete directory. Only a completed generation has
+`manifest.json`. Re-running requires a new output directory.
+
+Version 1 uses UTF-8 JSON in deterministic gzip members. A trusted manifest
+enumerates every object key and its tuple of compressed byte count, decoded
+byte count and SHA-256 of the compressed bytes. Distribute the manifest digest
+through a trusted channel before serving any objects. The generated projection
+covers the news and record reads below. Retain the original SQLite recovery
+copy for restoration and other query shapes.
+
+| Object key | Meaning |
+| --- | --- |
+| `all/index.gz` | Blocks in newest-first order, each entry holding `[[newestSeconds,id],[oldestSeconds,id],blockNumber]`. |
+| `all/N.gz` | Up to 1,000 events ordered by descending publication seconds, then descending SQLite BINARY ID. News rows are `[seconds,id,source,sourceUrl,title,content,entityId,entityName,ingestedSeconds,canonicalUrl,documentFetchedSeconds,documentHash]`. Other events retain only `[seconds,id]` so sparse checkpoints still count every scanned event. |
+| `all/list/N.gz` | Same sequence and wire layout with content and entity name replaced by null for listings. |
+| `all/sparse/N.gz` | Base64 trigram bitset and the block's ordered `[seconds,id]` keys. A missing term trigram proves the entire block has no match. Otherwise inspect the original news rows with SQLite-compatible literal substring matching. |
+| `exact/catalog.gz` | Sorted SHA-256 digests of exact supported collector IDs encoded as UTF-8. Each `exact/DIGEST/` has the same four object types as `all/`. Exact-source filtering precedes the scan window. Family filtering follows it. |
+| `detail/dir/BYTE.gz` | First UTF-8 ID byte in decimal (0–255). Sorted inclusive `[firstId,lastId,blockNumber]` ranges identify the one candidate block. |
+| `detail/N.gz` | Up to 96 rows ordered by binary ID. Each row is `[id,source,sourceUrl,title,content,entityId,entityName,publishedSeconds,ingestedSeconds,documentRawText,documentFetchedSeconds,documentHash,discussionUrl,canonicalUrl]`. |
+
+The trigram alphabet is `abcdefghijklmnopqrstuvwxyz0123456789` in that
+order. Fold ASCII letters and enumerate contiguous three-character runs
+inside each of title, content, entity ID and entity name. For digits `a,b,c`
+in that alphabet, set bit `((a*36+b)*36+c) % 8` of byte
+`floor(((a*36+b)*36+c)/8)` in the 5,832-byte bitset. Punctuation breaks a
+run. Terms without a usable trigram require the original text.
+
+Existing API validators, page serialization, proof-field restrictions and
+retained-text limits still belong to the route. The scan covers up to 2,000
+eligible ordered keys and one lookahead key. Preserve the ordered key of the
+last scanned record for empty and sparse pages. Full blocks are anchored at
+the oldest end so a partial newest block never splits an interior scan.
+The builder checks every three-block window against an 8 MiB compressed and
+20 MiB decoded request budget, with a 10 MiB decoded limit per object.
+
+Before using a generation with live reads, verify every manifest entry and
+pin the version across paginated requests. Reconcile delayed source inserts,
+edits and removals with the hot database and test rollback across versions.
+Keep object bindings private. Use the existing route to apply its access and
+display rules. Budget stored generations, rebuild operations and uncached reads
+against the account's remaining allowances before moving any production data.
