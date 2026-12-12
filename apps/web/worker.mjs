@@ -1,3 +1,4 @@
+import { datedBriefResponse } from './dated-brief.mjs';
 import { isSourceDiscovery } from './source-discovery.mjs';
 import { qualifyPublicSitemap } from './public-sitemap.mjs';
 import { handlePublicDocs } from './public-docs-edge.mjs';
@@ -38,6 +39,8 @@ const serve = withTiming(async (request, env, ctx, state) => {
   if (url.pathname === '/api/reader-build' && request.method === 'GET') {
     return Response.json(READER_BUILD, { headers: { 'Cache-Control': 'no-store' } });
   }
+  const dated = datedBriefResponse(request, env.DAILY_BRIEF);
+  if (dated) return dated;
   const docs = await handlePublicDocs(request, env.ASSETS);
   if (docs) return docs;
   const agent = handleAgentEdge(request);

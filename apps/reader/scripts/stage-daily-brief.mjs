@@ -25,6 +25,7 @@ if (
 }
 
 const daily = resolve(output, 'daily');
+const dated = [];
 for (const { day, brief } of input.entries) {
   if (brief.editionDate !== (day === 'yesterday' ? yesterday : input.editionDay)) {
     throw new Error(
@@ -45,6 +46,20 @@ for (const { day, brief } of input.entries) {
   ) {
     throw new Error(`Telemetry script in static Brief: ${relative}`);
   }
+  const markdown = resolve(build, 'reader-artifacts/brief', day, `${brief.region}.md`);
+  if (
+    !readFileSync(markdown, 'utf8').includes(
+      `<!-- data-high-signal-reader="brief-v1" data-edition-date="${brief.editionDate}" data-region="${brief.region}" -->`
+    )
+  ) {
+    throw new Error(`Incorrect dated Markdown: ${day}/${brief.region}`);
+  }
+  dated.push({
+    day,
+    date: brief.editionDate,
+    region: brief.region,
+    markdown,
+  });
 }
 // Build jobs use a fresh output directory. A pre-existing directory may contain stale files.
 mkdirSync(output);
@@ -60,6 +75,10 @@ for (const path of [
 ]) {
   cpSync(resolve(build, path), resolve(daily, path), { recursive: true });
 }
+// Only rolling URLs are public, including when a later publication is delayed.
+for (const { day, region, markdown } of dated) {
+  cpSync(markdown, resolve(daily, day, `${region}.md`));
+}
 cpSync(resolve(build, 'reader-artifacts/brief/today/global.md'), resolve(daily, 'index.md'));
 writeFileSync(resolve(daily, 'published.json'), JSON.stringify({ editionDate: input.editionDay }));
 writeFileSync(
@@ -68,6 +87,13 @@ writeFileSync(
 );
 writeFileSync(
   resolve(output, '_headers'),
-  "/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n"
+  "/daily/published.json\n  Cache-Control: no-cache\n/daily/*\n  Content-Security-Policy: connect-src 'none'\n" +
+    `/daily/\n  X-Brief-Edition: ${input.editionDay}\n/daily/index.md\n  Content-Type: text/markdown; charset=UTF-8\n  X-Brief-Edition: ${input.editionDay}\n` +
+    dated
+      .map(
+        ({ day, date, region }) =>
+          `/daily/${day}/${region}\n  X-Brief-Edition: ${date}\n/daily/${day}/${region}.md\n  X-Brief-Edition: ${date}\n  Content-Type: text/markdown; charset=UTF-8\n  Access-Control-Allow-Origin: *\n`
+      )
+      .join('')
 );
 console.log(`Staged the ${input.editionDay} Brief as static files.`);

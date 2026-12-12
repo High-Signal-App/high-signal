@@ -54,6 +54,7 @@ function SignalDay({
   label: string;
   signals: SignalRow[] | null;
 }) {
+  const briefUrl = label === 'Today' ? '/daily/' : '/daily/yesterday/global';
   return (
     <section className="mt-10" aria-labelledby={`signals-${label.toLowerCase()}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--color-line)] pb-3">
@@ -71,12 +72,12 @@ function SignalDay({
               : `${signals.length} published signal${signals.length === 1 ? '' : 's'}`}
           </p>
         </div>
-        <Link
-          href={(label === 'Today' ? '/' : '/?day=yesterday') as Route}
+        <a
+          href={briefUrl}
           className="font-mono text-[10px] tracking-[0.14em] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
         >
           read brief →
-        </Link>
+        </a>
       </div>
       {signals && signals.length > 0 ? (
         <div className="divide-y divide-[var(--color-line)]">
@@ -98,12 +99,9 @@ function SignalDay({
           title="no verified signals"
           description="No signal cleared the evidence and materiality gates for this day."
           primaryAction={
-            <Link
-              href={(label === 'Today' ? '/' : '/?day=yesterday') as Route}
-              className="underline"
-            >
+            <a href={briefUrl} className="underline">
               read brief →
-            </Link>
+            </a>
           }
         />
       )}

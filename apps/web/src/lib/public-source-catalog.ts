@@ -5,6 +5,7 @@ import {
   COMPANY_UNIVERSE_LAST_UPDATED,
 } from '@/app/case-studies/data';
 import {
+  evaluateCollection,
   evaluateCompany,
   evaluateDirectoryPage,
   evaluateSignal,
@@ -231,12 +232,29 @@ async function liveRoutes() {
     );
   }
   const dates = (await api.briefDates()).dates;
-  const candidates = [...types]
-    .map((type) => `/signals/types/${type}`)
-    .concat(
-      [...months],
-      dates.map((day) => `/brief/${day.date}`)
+  const publicDays = new Set([istDay(now), istDay(now, -1)]);
+  for (const day of dates) {
+    if (!publicDays.has(day.date)) continue;
+    const verdict = evaluateCollection(
+      'brief',
+      {
+        childCount: day.publicItemCount,
+        hasProvenance: day.publicItemCount > 0 && day.citedItemCount === day.publicItemCount,
+      },
+      3
     );
+    if (verdict.eligible) {
+      const latest = day.date === istDay(now);
+      const entry = route(
+        latest ? '/daily/' : '/daily/yesterday/global',
+        latest ? 'Latest published Daily Brief' : 'Previous published Daily Brief',
+        'Public Daily Brief with cited evidence.'
+      );
+      if (latest) entry.md = SITE_URL + '/daily/index.md';
+      routes.push(entry);
+    }
+  }
+  const candidates = [...types].map((type) => `/signals/types/${type}`).concat([...months]);
   for (const path of candidates) {
     const selected = (await publicSourcePage(path))!;
     const metadata = await selected.page.generateMetadata!(selected.props);
