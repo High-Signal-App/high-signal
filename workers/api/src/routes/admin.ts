@@ -463,30 +463,17 @@ adminRoute.post('/events', async (c) => {
     const sourceDocument = normalizeSourceDocument(e);
     const sourceDocumentId = await sha16(`source-document:${sourceDocument.documentKey}`);
     const parsedFields = JSON.stringify(sourceDocument.parsedFields);
-    const sourceDocumentUpdate = {
-      canonicalUrl: sourceDocument.canonicalUrl,
-      ...(sourceDocument.explicit
-        ? {
-            fetchedAt: sourceDocument.fetchedAt,
-            publishedAt: sourceDocument.publishedAt,
-            rawHash: sourceDocument.rawHash,
-            rawText: sourceDocument.rawText,
-            rawJson: sourceDocument.rawJson,
-            // An article refresh can omit its earlier discovery discussion.
-            // Retain only those context fields, never stale evidence metadata.
-            parsedFields: sql`case
-              when json_valid(${schema.sourceDocuments.parsedFields})
-                and ${schema.sourceDocuments.canonicalUrl} = ${sourceDocument.canonicalUrl}
-              then case when json_type(${parsedFields}) = 'object' then
-                json_patch(json_patch('{}', json_object(
-                  'discussionUrl', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl'),
-                  'discussionUrls', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrls')
-                )), ${parsedFields})
-              else ${parsedFields} end
-              else ${parsedFields} end`,
-          }
-        : {}),
-    };
+    // Carry forward discovery context when a refresh omits it.
+    let parsedFieldsUpdate = sql`case
+      when json_valid(${schema.sourceDocuments.parsedFields})
+        and ${schema.sourceDocuments.canonicalUrl} = ${sourceDocument.canonicalUrl}
+      then case when json_type(${parsedFields}) = 'object' then
+        json_patch(json_patch('{}', json_object(
+          'discussionUrl', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl'),
+          'discussionUrls', json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrls')
+        )), ${parsedFields})
+      else ${parsedFields} end
+      else ${parsedFields} end`;
     try {
       const legacyUrls = cftcReceiptRepairUrls(e);
       if (e.source === 'us-gov-api:cftc-cot') {
@@ -514,9 +501,10 @@ adminRoute.post('/events', async (c) => {
           unresolvedPrimaryEntityId: e.primaryEntityId,
         };
         sourceDocument.parsedFields = parsedFields;
-        Object.assign(sourceDocumentUpdate, { parsedFields });
+        parsedFieldsUpdate = sql`excluded.parsed_fields`;
       }
-      const [persistedDocument] = await db(c.env.DB)
+      const updatesMetadata = sourceDocument.explicit || (e.primaryEntityId && !primaryEntityId);
+      const [writtenDocument] = await db(c.env.DB)
         .insert(schema.sourceDocuments)
         .values({
           id: sourceDocumentId,
@@ -533,12 +521,51 @@ adminRoute.post('/events', async (c) => {
         })
         .onConflictDoUpdate({
           target: schema.sourceDocuments.documentKey,
-          set: sourceDocumentUpdate,
+          set: {
+            canonicalUrl: sourceDocument.canonicalUrl,
+            ...(sourceDocument.explicit
+              ? {
+                  fetchedAt: sourceDocument.fetchedAt,
+                  publishedAt: sourceDocument.publishedAt,
+                  rawHash: sourceDocument.rawHash,
+                  rawText: sourceDocument.rawText,
+                  rawJson: sourceDocument.rawJson,
+                }
+              : {}),
+            ...(updatesMetadata ? { parsedFields: parsedFieldsUpdate } : {}),
+          },
+          setWhere: sql`${schema.sourceDocuments.canonicalUrl} IS NOT excluded.canonical_url${
+            sourceDocument.explicit
+              ? sql`
+                OR ${schema.sourceDocuments.fetchedAt} IS NOT excluded.fetched_at
+                OR ${schema.sourceDocuments.publishedAt} IS NOT excluded.published_at
+                OR ${schema.sourceDocuments.rawHash} IS NOT excluded.raw_hash
+                OR ${schema.sourceDocuments.rawText} IS NOT excluded.raw_text
+                OR ${schema.sourceDocuments.rawJson} IS NOT excluded.raw_json
+              `
+              : sql.empty()
+          }${
+            updatesMetadata
+              ? sql` OR ${schema.sourceDocuments.parsedFields} IS NOT ${parsedFieldsUpdate}`
+              : sql.empty()
+          }`,
         })
         .returning({
           id: schema.sourceDocuments.id,
           documentKey: schema.sourceDocuments.documentKey,
         });
+      const persistedDocument =
+        writtenDocument ??
+        (
+          await db(c.env.DB)
+            .select({
+              id: schema.sourceDocuments.id,
+              documentKey: schema.sourceDocuments.documentKey,
+            })
+            .from(schema.sourceDocuments)
+            .where(eq(schema.sourceDocuments.documentKey, sourceDocument.documentKey))
+            .limit(1)
+        )[0];
       if (!persistedDocument) throw new Error('source_document_upsert_returned_no_row');
       const eventInsert = db(c.env.DB)
         .insert(schema.events)

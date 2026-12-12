@@ -1,3 +1,5 @@
+import { convergenceOptions } from './lib/convergence-options';
+
 const PUBLIC_CACHE_CONTROL = 'public, max-age=60, s-maxage=300';
 const PRIVATE_CACHE_CONTROL = 'private, no-store';
 const RETAINED_RECORD_CACHE_PARAM = '__hs_retained_record_cache';
@@ -74,6 +76,14 @@ export function isPublicCacheRequest(request: Request) {
 
 function cacheKey(request: Request) {
   const url = new URL(request.url);
+  if (url.pathname === '/convergence' || url.pathname === '/convergence/') {
+    const { hours, minSources, limit } = convergenceOptions(url.searchParams);
+    url.search = new URLSearchParams({
+      hours: String(hours),
+      min_sources: String(minSources),
+      limit: String(limit),
+    }).toString();
+  }
   if (/^\/(brief\/daily|data\/daily|signals(?:\/.*)?|claims(?:\/.*)?)$/.test(url.pathname)) {
     // Recheck retained provenance instead of serving pre-fix proof credit.
     url.searchParams.set(PROOF_CACHE_PARAM, PROOF_CACHE_EPOCH);
@@ -136,6 +146,11 @@ export async function handlePublicApiCache(
   }
 
   if (request.method === 'HEAD') {
+    const cached = await options.cache?.match(cacheKey(request));
+    if (cached) {
+      const head = cacheableResponse(cached, true);
+      if (head) return withCacheStatus(head, 'HIT');
+    }
     const response = await next();
     return cacheableResponse(response, true) ?? privateResponse(response);
   }
