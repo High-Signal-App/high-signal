@@ -32,6 +32,7 @@ import {
   type Region,
 } from '@high-signal/shared';
 import { db, schema } from '../../db';
+import { briefArchivePointer, BriefArchiveUnavailable } from '../../lib/brief-history-archive';
 import { refreshBriefSnapshotEvidence } from '../../lib/signal-quality';
 import { safe, safeCategory, withBriefNews } from './compose';
 import {
@@ -157,9 +158,16 @@ async function handleDailyBriefRequest(c: Context<{ Bindings: Env }>) {
     setServerTiming(c, timings, diagnostics);
     return c.json(shared.hit, 200);
   }
-  const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
-  await shared.store(response);
-  return response;
+  try {
+    const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
+    await shared.store(response);
+    return response;
+  } catch (error) {
+    if (!(error instanceof BriefArchiveUnavailable)) throw error;
+    return c.json({ error: 'brief_archive_unavailable' }, 503, {
+      'Cache-Control': 'private, no-store',
+    });
+  }
 }
 
 async function serveDailyBrief(
@@ -660,7 +668,14 @@ briefRoute.get('/dates', async (c) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {
             try {
-              discovery = summarizeBriefDiscovery(JSON.parse(r.globalBriefJson) as BriefSnapshot);
+              const parsed = JSON.parse(r.globalBriefJson);
+              const pointer = briefArchivePointer(parsed, r.date, 'global');
+              discovery = pointer
+                ? {
+                    publicItemCount: pointer.publicItemCount,
+                    citedItemCount: pointer.citedItemCount,
+                  }
+                : summarizeBriefDiscovery(parsed as BriefSnapshot);
             } catch {
               // A malformed snapshot is not safe to advertise for discovery.
             }
