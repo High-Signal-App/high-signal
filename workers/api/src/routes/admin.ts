@@ -32,6 +32,7 @@ import {
 import type { CommunitySummary } from '@high-signal/shared';
 import { desc, eq as eqOp } from 'drizzle-orm';
 import { db, schema } from '../db';
+import { attentionHandoffRoute } from './admin-attention-handoff';
 import { diggAdminRoute } from './admin-digg';
 import { mtsAdminRoute } from './admin-mts';
 import { newsReceiptAdminRoute } from './admin-news-receipts';
@@ -75,6 +76,20 @@ adminRoute.use('*', async (c, next) => {
   await next();
 });
 
+adminRoute.route(
+  '/attention-handoff',
+  attentionHandoffRoute(async (path, payload, env) =>
+    adminRoute.request(
+      path,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      env
+    )
+  )
+);
 adminRoute.route('/digg', diggAdminRoute);
 adminRoute.route('/mts', mtsAdminRoute);
 adminRoute.route('/news-receipts', newsReceiptAdminRoute);
