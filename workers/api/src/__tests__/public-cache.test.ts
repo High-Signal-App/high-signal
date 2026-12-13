@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import worker from '../index';
 import { handlePublicApiCache, isPublicCacheRequest, publicApiCachePolicy } from '../public-cache';
 
 function memoryCache() {
@@ -10,6 +11,78 @@ function memoryCache() {
     }),
   };
 }
+
+describe('public API crawler reads', () => {
+  const env = {
+    DB: {},
+    ENVIRONMENT: 'test',
+    APP_HEALTH_ENDPOINT_TELEMETRY: '1',
+    APP_HEALTH_INGEST_KEY: 'test',
+  } as Parameters<typeof worker.fetch>[1];
+  function request(path: string, userAgent: string, method = 'GET', category?: string) {
+    const req = new Request(`https://api.highsignal.app${path}`, {
+      method,
+      headers: { 'user-agent': userAgent },
+    });
+    if (category) Object.defineProperty(req, 'cf', { value: { verifiedBotCategory: category } });
+    return req;
+  }
+  it('answers robots and declines declared or verified autonomous crawlers before cache, databases or telemetry', async () => {
+    const ctx = { exports: { PublicApi: { fetch: vi.fn() } }, waitUntil: vi.fn() };
+    const context = ctx as unknown as ExecutionContext;
+    for (const req of [
+      request('/data/sources/gdelt', 'Mozilla/5.0 (compatible; Googlebot/2.1)'),
+      request('/signals/x', 'ordinary', 'HEAD', 'Search Engine Crawler'),
+      request('/data/daily', 'OAI-SearchBot/1', 'HEAD'),
+      request('/signals/x', 'anonymous', 'GET', 'AI Crawler'),
+    ]) {
+      const reply = await worker.fetch(req, env, context);
+      expect(reply.status).toBe(403);
+      expect(reply.headers.get('x-high-signal-guard')).toBe('api-index-crawler');
+      expect(reply.headers.get('cache-control')).toBe('private, no-store');
+      expect(await reply.text()).toBe('');
+    }
+    expect(await (await worker.fetch(request('/robots.txt', 'normal'), env, context)).text()).toBe(
+      'User-agent: *\nDisallow: /\n'
+    );
+    expect(
+      await (await worker.fetch(request('/robots.txt', 'Googlebot', 'HEAD'), env, context)).text()
+    ).toBe('');
+    expect(ctx.exports.PublicApi.fetch).not.toHaveBeenCalled();
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+  });
+
+  it('preserves application clients, cited-user fetches, feed readers and operational routes', async () => {
+    const gateway = vi.fn(() => new Response('normal public API'));
+    const ctx = {
+      exports: { PublicApi: { fetch: gateway } },
+      waitUntil: vi.fn(),
+    } as unknown as ExecutionContext;
+    for (const [agent, category] of [
+      ['Mozilla/5.0'],
+      ['curl/8'],
+      ['HighSignal-reader-publisher/1'],
+      ['MyAlertsBot/1'],
+      ['ChatGPT-User/1'],
+      ['Claude-User/1'],
+      ['Perplexity-User/1'],
+      ['feed-client', 'Feed Fetcher'],
+      ['Googlebot', 'Monitoring & Analytics'],
+    ]) {
+      const reply = await worker.fetch(request('/data/sources', agent!, 'GET', category), env, ctx);
+      expect(await reply.text()).toBe('normal public API');
+    }
+    const card = await worker.fetch(request('/mcp/server-card', 'Googlebot'), env, ctx);
+    expect(await card.text()).toBe('normal public API');
+    const publicEnv = { DB: {} as D1Database, ENVIRONMENT: 'test' };
+    const health = await worker.fetch(request('/health', 'Googlebot'), publicEnv, ctx);
+    expect(await health.json()).toMatchObject({ ok: true });
+    const admin = await worker.fetch(request('/admin/no-such-route', 'bingbot'), publicEnv, ctx);
+    expect(admin.headers.get('x-high-signal-guard')).toBeNull();
+    const post = await worker.fetch(request('/no-such-route', 'Googlebot', 'POST'), publicEnv, ctx);
+    expect(post.headers.get('x-high-signal-guard')).toBeNull();
+  });
+});
 
 describe('public API edge cache', () => {
   it('routes only safe anonymous GETs into the front-of-Worker cache', () => {

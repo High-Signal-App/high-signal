@@ -24,7 +24,8 @@ Object.defineProperty(verifiedCrawler, 'cf', {
   value: { verifiedBotCategory: 'AI Crawler' },
 });
 const crawlerDataResponse = guardPublicRequest(verifiedCrawler);
-assert.equal(crawlerDataResponse, null, 'ordinary crawler reads remain accessible');
+assert.equal(crawlerDataResponse?.status, 403);
+assert.equal(crawlerDataResponse.headers.get('x-high-signal-guard'), 'static-only-crawler');
 
 const verifiedCrawlerContent = new Request('https://highsignal.app/brief', {
   headers: { 'user-agent': 'GPTBot/1.4' },
@@ -32,7 +33,10 @@ const verifiedCrawlerContent = new Request('https://highsignal.app/brief', {
 Object.defineProperty(verifiedCrawlerContent, 'cf', {
   value: { verifiedBotCategory: 'AI Crawler' },
 });
-assert.equal(guardPublicRequest(verifiedCrawlerContent), null);
+assert.equal(
+  guardPublicRequest(verifiedCrawlerContent)?.headers.get('Location'),
+  'https://highsignal.app/daily/'
+);
 
 const verifiedCrawlerAggregate = new Request(
   'https://highsignal.app/signals/today?date=2026-07-01'
@@ -40,7 +44,42 @@ const verifiedCrawlerAggregate = new Request(
 Object.defineProperty(verifiedCrawlerAggregate, 'cf', {
   value: { verifiedBotCategory: 'AI Crawler' },
 });
-assert.equal(guardPublicRequest(verifiedCrawlerAggregate), null);
+assert.equal(guardPublicRequest(verifiedCrawlerAggregate)?.status, 403);
+
+const bot = (path, userAgent = 'Googlebot/2.1', method = 'GET') =>
+  new Request('https://highsignal.app' + path, { method, headers: { 'user-agent': userAgent } });
+for (const path of [
+  '/data',
+  '/api/md/data',
+  '/api/company-universe/lookup',
+  '/sitemap.xml',
+  '/markets',
+  '/brief/2026-12-04',
+]) {
+  assert.equal(guardPublicRequest(bot(path))?.status, 403);
+  assert.equal(guardPublicRequest(bot(path, 'Mozilla/5.0')), null);
+}
+for (const path of ['/daily/', '/daily/today/europe', '/daily/_astro/reader.css']) {
+  assert.equal(guardPublicRequest(bot(path))?.status, 403, 'the dynamic fallback stays closed');
+}
+assert.equal(guardPublicRequest(bot('/data', 'OAI-SearchBot/1.1', 'HEAD'))?.status, 403);
+assert.equal(
+  guardPublicRequest(bot('/?region=europe&x=1'))?.headers.get('location'),
+  'https://highsignal.app/daily/?region=europe'
+);
+assert.equal(guardPublicRequest(bot('/api/admin/publish', 'Googlebot', 'POST')), null);
+const verifiedUnknown = bot('/markets', 'Mozilla/5.0');
+Object.defineProperty(verifiedUnknown, 'cf', { value: { botManagement: { verifiedBot: true } } });
+assert.equal(guardPublicRequest(verifiedUnknown)?.status, 403);
+const feedRequest = bot('/signals/rss', 'RSSBot/1.0');
+Object.defineProperty(feedRequest, 'cf', { value: { verifiedBotCategory: 'Feed Fetcher' } });
+assert.equal(guardPublicRequest(feedRequest), null);
+const monitor = bot('/api/reader-build');
+Object.defineProperty(monitor, 'cf', { value: { verifiedBotCategory: 'Monitoring & Analytics' } });
+assert.equal(guardPublicRequest(monitor), null);
+const robots = guardPublicRequest(bot('/robots.txt'));
+assert.equal(await robots.text(), 'User-agent: *\nDisallow: /\nAllow: /daily/\n');
+assert.equal(guardPublicRequest(bot('/robots.txt', 'Googlebot', 'HEAD')).body, null);
 
 const normal = new Request('https://highsignal.app/brief');
 assert.equal(guardPublicRequest(normal), null);
