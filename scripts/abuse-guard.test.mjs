@@ -78,7 +78,10 @@ const monitor = bot('/api/reader-build');
 Object.defineProperty(monitor, 'cf', { value: { verifiedBotCategory: 'Monitoring & Analytics' } });
 assert.equal(guardPublicRequest(monitor), null);
 const robots = guardPublicRequest(bot('/robots.txt'));
-assert.equal(await robots.text(), 'User-agent: *\nDisallow: /\nAllow: /daily/\n');
+assert.equal(
+  await robots.text(),
+  'User-agent: *\nDisallow: /\nAllow: /daily/\n\nSitemap: https://highsignal.app/daily/sitemap.xml\n'
+);
 assert.equal(guardPublicRequest(bot('/robots.txt', 'Googlebot', 'HEAD')).body, null);
 
 const normal = new Request('https://highsignal.app/brief');
