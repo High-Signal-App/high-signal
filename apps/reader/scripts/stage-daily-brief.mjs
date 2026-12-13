@@ -25,7 +25,6 @@ if (
 }
 
 const daily = resolve(output, 'daily');
-const sitemapEntries = [];
 for (const { day, brief } of input.entries) {
   if (brief.editionDate !== (day === 'yesterday' ? yesterday : input.editionDay)) {
     throw new Error(
@@ -34,10 +33,6 @@ for (const { day, brief } of input.entries) {
   }
   const relative =
     day === 'today' && brief.region === 'global' ? 'index.html' : `${day}/${brief.region}.html`;
-  const publicPath = relative === 'index.html' ? '' : relative.slice(0, -'.html'.length);
-  sitemapEntries.push(
-    `  <url><loc>https://highsignal.app/daily/${publicPath}</loc><lastmod>${brief.editionDate}</lastmod></url>`
-  );
   const html = readFileSync(resolve(build, relative), 'utf8');
   if (
     !html.includes(`data-edition-date="${brief.editionDate}"`) ||
@@ -71,7 +66,8 @@ writeFileSync(
   [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-    ...sitemapEntries,
+    // ReaderLayout marks every regional and previous edition noindex.
+    `  <url><loc>https://highsignal.app/daily/</loc><lastmod>${input.editionDay}</lastmod></url>`,
     '</urlset>',
     '',
   ].join('\n')
