@@ -21,7 +21,19 @@ for (const slug of ['openai', 'index']) {
   assert.doesNotMatch(body, /_next\/static|__next_f/);
 }
 assert.equal((await read('/_private/reader/profiles/openai.reader')).status, 404);
-const recordPath = '/data/records/ef27707f4acce1c2';
+// Raw records age out of the searchable collection. Exercise a permalink that the
+// live public news API currently advertises, including its availability in the reader.
+const news = await fetch('https://api.highsignal.app/data/news?limit=1', {
+  headers: { Accept: 'application/json', 'User-Agent': 'HighSignal-reader-smoke/1 (undici)' },
+  signal: AbortSignal.timeout(15_000),
+});
+assert.equal(news.status, 200, 'Public news listing must be available');
+const recordId = (await news.json()).items?.[0]?.id;
+assert.ok(
+  typeof recordId === 'string' && recordId.length > 0,
+  'Public news must list one retained record'
+);
+const recordPath = '/data/records/' + encodeURIComponent(recordId);
 const record = await read(`${recordPath}?utm_source=reader-smoke-${source}`);
 assert.equal(record.status, 200);
 assert.equal(record.headers.get('x-reader-renderer'), 'astro-record');

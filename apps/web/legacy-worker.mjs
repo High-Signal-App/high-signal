@@ -254,12 +254,13 @@ const worker = {
       throw error;
     } finally {
       if (response) {
-        const cacheSummary = summarizeCache(
-          response,
-          isCacheableDocumentRequest(request),
-          request,
-          { release: env?.APP_HEALTH_RELEASE, cacheBuild: CACHE_BUILD_ID }
-        );
+        const cacheSummary =
+          env?.APP_HEALTH_DIAGNOSTICS === '1'
+            ? summarizeCache(response, isCacheableDocumentRequest(request), request, {
+                release: env?.APP_HEALTH_RELEASE,
+                cacheBuild: CACHE_BUILD_ID,
+              })
+            : null;
         observeWebRequest(request, response, startedAt, env, ctx, cacheSummary);
       }
     }
