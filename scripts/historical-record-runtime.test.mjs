@@ -89,7 +89,7 @@ test('workerd uses the same proof policy for a live and explicitly authorized co
     );
     await run('CREATE TABLE entities (id TEXT PRIMARY KEY, name TEXT)');
     await run(
-      'CREATE TABLE source_documents (id TEXT PRIMARY KEY, raw_text TEXT, fetched_at INTEGER,raw_hash TEXT,parsed_fields TEXT,canonical_url TEXT)'
+      'CREATE TABLE source_documents (id TEXT PRIMARY KEY, raw_text TEXT, fetched_at INTEGER,raw_hash TEXT,parsed_fields TEXT,canonical_url TEXT,raw_text_event_id TEXT)'
     );
     for (const sql of registry
       .replace(/^--.*$/gm, '')
@@ -98,7 +98,7 @@ test('workerd uses the same proof policy for a live and explicitly authorized co
       await run(sql);
     await run('INSERT INTO entities VALUES (?,?)', 'entity', 'Entity');
     await run(
-      'INSERT INTO source_documents VALUES (?,?,?,?,?,?)',
+      'INSERT INTO source_documents VALUES (?,?,?,?,?,?,NULL)',
       'doc',
       raw,
       30,
