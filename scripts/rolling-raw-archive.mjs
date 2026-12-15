@@ -98,8 +98,8 @@ async function storeRows(ledger, bucket, feed, columns, rows, remainingBytes) {
     throw new Error('Archive page too large; retry with a smaller page');
   const packed = gzipSync(raw),
     hash = digest(packed);
-  if (packed.length > MAX_SEGMENT || packed.length > remainingBytes)
-    throw new Error('Compressed archive page too large');
+  if (packed.length > MAX_SEGMENT) throw new Error('Compressed archive page too large');
+  if (packed.length > remainingBytes) return null;
   const key = `v2/segments/${feed}/${hash}.json.gz`;
   // The same bytes can already exist after a crash between R2 and the local commit.
   await bucket.put(key, packed, { onlyIf: { etagDoesNotMatch: '*' } });
@@ -216,6 +216,11 @@ async function archivePage(ctx, feed, phase, columns, limit) {
       batch,
       ctx.remainingBytes
     );
+    if (packedBytes === null) {
+      // Undo cursor advancement and deferred-row changes for the uncommitted page.
+      ledger.exec('ROLLBACK');
+      return null;
+    }
     ledger.exec('COMMIT');
     return {
       examined: page.length,
@@ -341,10 +346,15 @@ export async function archiveRollingHistory({
           columns,
           pageSize
         );
+        if (!result) {
+          if (!total.packedBytes) throw new Error('Compressed archive page too large');
+          return { ...total, byteBudgetReached: true };
+        }
         total.examined += result.examined;
         total.archived += result.archived;
         total.segments += result.segments;
         total.packedBytes += result.packedBytes;
+        if (total.packedBytes === maxPackedBytes) return { ...total, byteBudgetReached: true };
         if (result.examined < pageSize) break;
       }
     }

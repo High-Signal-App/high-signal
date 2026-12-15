@@ -133,6 +133,24 @@ export function meteredReadOnly(db, meters) {
   };
 }
 
+function stageVerifiedPages(ledger) {
+  ledger.exec(
+    'CREATE TABLE IF NOT EXISTS local_staged(sequence INTEGER PRIMARY KEY,object_key TEXT NOT NULL); INSERT INTO local_staged SELECT sequence,object_key FROM archive_outbox; DELETE FROM archive_outbox'
+  );
+}
+
+function completedDay(ledger, day) {
+  const row = ledger.prepare('SELECT status FROM local_days WHERE day=?').get(day);
+  if (!row) return false;
+  if (row.status === 'complete') return true;
+  // Never spend the same day's read allowance twice, even if a process died
+  // before recording its usage. The next UTC run stages all committed pages.
+  const pending = ledger.prepare('SELECT COUNT(*) n FROM archive_outbox').get().n;
+  throw new Error(
+    `Capture ${day} is ${row.status}; ${pending} verified segments pending the next UTC run`
+  );
+}
+
 export async function captureLocal({
   db,
   ledger,
@@ -153,19 +171,24 @@ export async function captureLocal({
   ledger.exec('BEGIN IMMEDIATE');
   let allocation;
   try {
-    if (ledger.prepare('SELECT 1 FROM local_days WHERE day=?').get(day)) {
+    if (completedDay(ledger, day)) {
       ledger.exec('COMMIT');
       return { mode: 'already-ran', day };
     }
     const used = ledger.prepare('SELECT coalesce(sum(reserved),0) n FROM local_days').get().n;
     allocation = Math.min(DAILY_PACKED, MAX_STORAGE - used);
-    if (allocation <= 0) throw new Error('Local lifetime archive allowance exhausted');
+    // Recovery moves only existing, verified pages and must survive a full disk allowance.
+    stageVerifiedPages(ledger);
+    if (allocation <= 0) {
+      ledger.exec('COMMIT');
+      throw new Error('Local lifetime archive allowance exhausted');
+    }
     ledger
       .prepare('INSERT INTO local_days(day,reserved,status) VALUES(?,?,?)')
       .run(day, allocation, 'reserved');
     ledger.exec('COMMIT');
   } catch (e) {
-    ledger.exec('ROLLBACK');
+    if (ledger.isTransaction) ledger.exec('ROLLBACK');
     throw e;
   }
   const meters = { reads: 0, statements: 0 };
@@ -185,9 +208,7 @@ export async function captureLocal({
     // remote retirement path. Keep complete originals in owner-local objects.
     ledger.exec('BEGIN IMMEDIATE');
     try {
-      ledger.exec(
-        'CREATE TABLE IF NOT EXISTS local_staged(sequence INTEGER PRIMARY KEY,object_key TEXT NOT NULL); INSERT INTO local_staged SELECT sequence,object_key FROM archive_outbox; DELETE FROM archive_outbox'
-      );
+      stageVerifiedPages(ledger);
       ledger
         .prepare('UPDATE local_days SET reserved=?,status=?,reads=?,queries=? WHERE day=?')
         .run(r.packedBytes, 'complete', meters.reads, meters.statements, day);
@@ -238,7 +259,7 @@ async function main() {
   try {
     // On retries the operator ledger enforces a single attempt, before connecting.
     const known = ledger.prepare("SELECT 1 FROM sqlite_master WHERE name='local_days'").get();
-    if (known && ledger.prepare('SELECT 1 FROM local_days WHERE day=?').get(day))
+    if (known && completedDay(ledger, day))
       return console.log(JSON.stringify({ mode: 'already-ran', day }));
     const wranglerPackage = JSON.parse(readFileSync(config.wranglerPackage));
     if (wranglerPackage.name !== 'wrangler' || wranglerPackage.version !== config.pinnedWrangler)

@@ -1,9 +1,24 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from importlib import metadata
+
+import pytest
 
 from high_signal_ingest import pipeline
 from high_signal_ingest.sources import edgar
+
+
+def test_edgar_uses_the_patched_json_runtime() -> None:
+    import meteorjson
+    import orjson
+    from edgar import Company
+
+    with pytest.raises(metadata.PackageNotFoundError):
+        metadata.distribution("orjson")
+    assert callable(Company)
+    assert orjson.loads is meteorjson.loads
+    assert orjson.dumps is meteorjson.dumps
 
 
 def test_form_d_events_from_search_response() -> None:
