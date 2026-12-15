@@ -181,6 +181,20 @@ class HistoricalObjectsTest(unittest.TestCase):
                 self.assertIsNone(row[12])
         self.assertEqual(self.load(a, "detail/dir/0.gz"), [])
 
+    def test_compacted_document_reads_its_linked_event_text(self):
+        self.db.executescript("""
+            ALTER TABLE source_documents ADD COLUMN raw_text_event_id TEXT;
+            UPDATE events SET content='shared evidence' WHERE id='item-0003';
+            UPDATE source_documents SET raw_text=NULL, raw_text_event_id='item-0003' WHERE id='doc';
+            CREATE VIEW source_documents_export AS
+            SELECT s.id, s.canonical_url, s.fetched_at, s.raw_hash, s.parsed_fields,
+                COALESCE(s.raw_text,e.content) AS raw_text
+            FROM source_documents s LEFT JOIN events e ON e.id=s.raw_text_event_id;
+        """)
+        dest = self.run_cli("compacted")
+        row = self.load(dest, "detail/0.gz")[0]
+        self.assertEqual((row[0], row[9], row[14]), ("item-0000", "shared evidence", "doc"))
+
     def test_uncheckpointed_input_and_oversize_remain_unpublished(self):
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("UPDATE events SET title='pending' WHERE id='item-0000'")

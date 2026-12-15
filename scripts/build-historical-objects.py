@@ -171,7 +171,13 @@ def build(source, directory):
             rows = db.execute(query + "WHERE e.source=? " + order, (source_name,))
             generation.news("exact/" + digest, rows)
         generation.write("exact/catalog.gz", sorted(catalog))
-        generation.detail(db.execute(f"SELECT {DETAIL_FIELDS} {JOIN} ORDER BY e.id"))
+        # Older checkpoints predate source text sharing. Newer ones require the
+        # logical document view, even when another event supplies the text.
+        columns = {row[1] for row in db.execute("PRAGMA table_info(source_documents)")}
+        detail_join = JOIN
+        if "raw_text_event_id" in columns:
+            detail_join = JOIN.replace("source_documents d", "source_documents_export d")
+        generation.detail(db.execute(f"SELECT {DETAIL_FIELDS} {detail_join} ORDER BY e.id"))
     manifest = {"version": 2, "objects": generation.objects}
     pending = directory / "manifest.partial"
     with pending.open("x", encoding="utf-8") as output:

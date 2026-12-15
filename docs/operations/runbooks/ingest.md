@@ -7,6 +7,29 @@ The pipeline emits three audit streams to the API (admin-token gated) on every
 run; you read them back to answer *did the cron fire?*, *what did it see?*,
 and *what blew up?*.
 
+## Compact duplicate source text
+
+Set any local publisher or reference refresh to read from the logical
+`source_documents_export` view when present, falling back to the physical table
+on earlier schemas. The view returns the original document columns and the complete
+text, even if the backing event is outside the exported time window.
+
+Apply D1 migration `0034_share_duplicate_source_text.sql`, then deploy the API
+that resolves both storage forms. The migration alone leaves original bodies in
+place, so it is compatible with the previous API until a compaction batch runs.
+
+Use the existing API admin credential to read `GET /admin/source-text-storage`.
+Freeze its `through` mark and POST `{"action":"compact","after":0,"through":2000}`
+to the same route, starting with a small canary. Read the same retained evidence
+before and after. Advance `after` to the last confirmed `through`, using a maximum
+of `batchSize` row IDs per call. Replaying a range is safe. Record cumulative
+changed rows and D1 size and stop at the chosen write budget.
+
+Rollback while the compatible API is still serving traffic. Repeat the ranges
+with `action` set to `rehydrate`, verify that `raw_text_event_id IS NOT NULL`
+matches zero documents, then redeploy the old API. The backing event's original
+bytes are also materialized automatically before the event changes or is deleted.
+
 ## Where state lives
 
 | Place                              | What's there                                                                                     |

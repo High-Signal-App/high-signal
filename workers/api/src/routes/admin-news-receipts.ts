@@ -1,3 +1,4 @@
+import { sourceDocumentTextSql } from '../lib/source-document-text';
 import { Hono } from 'hono';
 import { sha16 } from '../lib/ids';
 
@@ -184,7 +185,7 @@ async function loadState(binding: D1Database, eventId: string): Promise<ReceiptS
         e.content AS event_content,e.published_at,e.primary_entity_id,e.raw_hash AS event_raw_hash,
         e.fetch_run_id,e.source_document_id,s.id AS document_id,s.source AS document_source,
         s.canonical_url,s.document_key,s.fetched_at,s.published_at AS document_published_at,
-        s.raw_hash AS document_raw_hash,s.raw_text,s.raw_json,s.parsed_fields
+        s.raw_hash AS document_raw_hash,${sourceDocumentTextSql('s')} AS raw_text,s.raw_json,s.parsed_fields
        FROM events e JOIN source_documents s ON s.id=e.source_document_id WHERE e.id=? LIMIT 1`
     )
     .bind(eventId)
@@ -275,7 +276,7 @@ const eventExists = `EXISTS (
 
 function documentWhere(): string {
   return `id=? AND source=? AND canonical_url=? AND document_key=? AND fetched_at=?
-    AND published_at IS ? AND raw_hash=? AND raw_text IS ? AND raw_json IS ? AND parsed_fields IS ?`;
+    AND published_at IS ? AND raw_hash=? AND ${sourceDocumentTextSql('source_documents')} IS ? AND raw_json IS ? AND parsed_fields IS ?`;
 }
 
 newsReceiptAdminRoute.get('/:eventId', async (c) => {
@@ -408,7 +409,7 @@ newsReceiptAdminRoute.post('/:eventId/apply', async (c) => {
     parsedFields: body['parsedFields'] as string,
   };
   const result = await c.env.DB.prepare(
-    `UPDATE source_documents SET fetched_at=?,raw_hash=?,raw_text=?,raw_json=?,parsed_fields=?
+    `UPDATE source_documents SET fetched_at=?,raw_hash=?,raw_text=?,raw_text_event_id=NULL,raw_json=?,parsed_fields=?
        WHERE ${documentWhere()} AND ${eventExists}`
   )
     .bind(
@@ -487,7 +488,7 @@ newsReceiptAdminRoute.post('/:eventId/rollback', async (c) => {
   const expected = current.document;
   const original = before.document;
   const result = await c.env.DB.prepare(
-    `UPDATE source_documents SET fetched_at=?,raw_hash=?,raw_text=?,raw_json=?,parsed_fields=?
+    `UPDATE source_documents SET fetched_at=?,raw_hash=?,raw_text=?,raw_text_event_id=NULL,raw_json=?,parsed_fields=?
        WHERE ${documentWhere()} AND ${eventExists}`
   )
     .bind(
