@@ -154,7 +154,7 @@ class HistoricalObjectsTest(unittest.TestCase):
         self.run_cli("first", ok=False)
         self.assertEqual((a / "manifest.json").read_bytes(), (b / "manifest.json").read_bytes())
         manifest = json.loads((a / "manifest.json").read_bytes())
-        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["version"], 2)
         self.assertEqual(
             set(manifest["objects"]), {f.relative_to(a).as_posix() for f in a.rglob("*.gz")}
         )
@@ -171,11 +171,11 @@ class HistoricalObjectsTest(unittest.TestCase):
             rows = self.load(a, f"detail/{blocks[0]}.gz")
             self.assertLessEqual(len(rows), 96)
             (row,) = [r for r in rows if r[0] == record_id]
-            self.assertEqual(len(row), 14)
+            self.assertEqual(len(row), 15)
             self.assertEqual(row[6], "Parité")
             if record_id == "item-0000":
                 self.assertEqual(
-                    row[9:], ["full evidence", 12, "digest", "discussion", "canonical"]
+                    row[9:], ["full evidence", 12, "digest", "discussion", "canonical", "doc"]
                 )
             else:
                 self.assertIsNone(row[12])
@@ -192,6 +192,10 @@ class HistoricalObjectsTest(unittest.TestCase):
         self.db.execute("UPDATE source_documents SET raw_text=? WHERE id='doc'", ("x" * 11000000,))
         self.db.commit()
         self.assertFalse((self.run_cli("large", ok=False) / "manifest.json").exists())
+        # Fits the decoded limit but cannot fit the private reader's packed budget.
+        self.db.execute("UPDATE source_documents SET raw_text=hex(randomblob(2200000)) WHERE id='doc'")
+        self.db.commit()
+        self.assertFalse((self.run_cli("packed", ok=False) / "manifest.json").exists())
 
 
 if __name__ == "__main__":

@@ -49,6 +49,7 @@ const tsxBin = resolve(ROOT, 'node_modules/.bin/tsx');
 // Plain-node test suites (no tsx cold-start cost). These run alongside the
 // tsx suites; the runner spawns them concurrently just like the others.
 const NODE_SUITES = [
+  ['historical-record-runtime', 'scripts/historical-record-runtime.test.mjs'],
   ['historical-objects', 'scripts/historical-objects.test.mjs'],
   ['rolling-raw-archive', 'scripts/rolling-raw-archive.test.mjs'],
   ['rolling-raw-retention', 'scripts/rolling-raw-retention.test.mjs'],
