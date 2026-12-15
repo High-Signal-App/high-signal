@@ -60,6 +60,8 @@ async function inflate(base64: unknown): Promise<Uint8Array<ArrayBuffer> | null>
 async function clustersFromEnvelope(
   poll: Poll
 ): Promise<{ clusters: unknown[]; sha256: string } | null> {
+  if (!poll.rawPayload || typeof poll.rawPayload !== 'object' || Array.isArray(poll.rawPayload))
+    return null;
   const { format, base64 } = poll.rawPayload;
   if (format !== 'high-signal-digg-gzip-v1') return null;
   const bytes = await inflate(base64);

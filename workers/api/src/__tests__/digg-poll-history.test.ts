@@ -41,6 +41,13 @@ describe('Digg poll history', () => {
     applyMigrations(db);
   });
   afterEach(() => db.close());
+  async function insertNormalizedCluster() {
+    await db.binding
+      .prepare(`INSERT INTO digg_clusters
+      (short_id,source_id,canonical_digg_url,title,first_seen_at,retrieved_at,raw_payload_hash,raw_payload)
+      VALUES('abc','abc','https://digg.com/ai/abc','Example',100,300,'raw-abc','{}')`)
+      .run();
+  }
   async function receipt() {
     const rawPayload = await db.binding
       .prepare('SELECT raw_payload FROM digg_feed_snapshots ORDER BY rowid LIMIT 1')
@@ -50,6 +57,14 @@ describe('Digg poll history', () => {
   it('retains the first derived rank when a request retries and writes uncovered records individually', async () => {
     const first = [observation, { ...observation, id: 'missing', raw_payload: '{"missing":true}' }];
     expect(await persistPollHistory(db.binding, poll, first)).toHaveLength(1);
+    // Simulate an interrupted request: its fallback batch was never submitted.
+    const replay = await persistPollHistory(db.binding, poll, first);
+    expect(replay).toHaveLength(1);
+    await insertNormalizedCluster();
+    await db.binding.batch(replay);
+    expect(await db.binding.prepare('SELECT id FROM digg_cluster_snapshots').first('id')).toBe(
+      'missing'
+    );
     const saved = await receipt();
     expect(await restorePollObservations(saved)).toEqual([
       { ...observation, feed_kind: 'ranked', generated_at: 100, retrieved_at: 300 },
@@ -73,6 +88,21 @@ describe('Digg poll history', () => {
       })
     ).rejects.toThrow();
   });
+  it.each([null, undefined, [], 'not an envelope'].map((value) => ({ value })))(
+    'keeps individual observations for a malformed feed wrapper %j',
+    async ({ value }) => {
+      const rawPayload = value as unknown as Poll['rawPayload'];
+      const fallback = await persistPollHistory(db.binding, { ...poll, rawPayload }, [observation]);
+      expect(fallback).toHaveLength(1);
+      await insertNormalizedCluster();
+      await db.binding.batch(fallback);
+      expect(
+        await db.binding
+          .prepare('SELECT raw_payload FROM digg_cluster_snapshots')
+          .first('raw_payload')
+      ).toBe(observation.raw_payload);
+    }
+  );
   it.each([
     {
       format: 'high-signal-digg-gzip-v1',
