@@ -9,6 +9,7 @@
 import { Hono } from 'hono';
 import seedEntities from '../lib/seed-entities.json';
 import labelBacktest from '../lib/label-backtest.json';
+import { convergenceOptions } from '../lib/convergence-options';
 import {
   articleFromWikiUrl,
   buildPageviewsUrl,
@@ -93,9 +94,7 @@ export const convergenceRoute = new Hono<{ Bindings: Env }>();
 
 convergenceRoute.get('/', async (c) => {
   // Bound inputs
-  const hours = Math.min(Math.max(Number(c.req.query('hours') ?? 24), 1), 24 * 30);
-  const minSources = Math.min(Math.max(Number(c.req.query('min_sources') ?? 3), 2), 10);
-  const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 50), 1), 200);
+  const { hours, minSources, limit } = convergenceOptions(new URL(c.req.url).searchParams);
   const since = Math.floor(Date.now() / 1000) - hours * 3600;
 
   // Top entities by distinct-source count in the window.
@@ -105,26 +104,31 @@ convergenceRoute.get('/', async (c) => {
   const summary =
     (
       await c.env.DB.prepare(
-        `SELECT
-       e.primary_entity_id,
+        `WITH leaders AS MATERIALIZED (
+       SELECT
+         e.primary_entity_id,
+         COUNT(DISTINCT e.source) AS source_count,
+         COUNT(*) AS event_count,
+         GROUP_CONCAT(DISTINCT e.source) AS sources,
+         MAX(e.published_at) AS latest_at,
+         MIN(e.published_at) AS earliest_at
+       FROM events e INDEXED BY events_published_id_idx
+       WHERE e.primary_entity_id IS NOT NULL AND e.published_at >= ?
+       GROUP BY e.primary_entity_id
+       HAVING COUNT(DISTINCT e.source) >= ?
+       ORDER BY source_count DESC, event_count DESC, latest_at DESC, e.primary_entity_id
+       LIMIT ?
+     )
+     SELECT
+       leaders.*,
        ent.name      AS entity_name,
        ent.ticker    AS entity_ticker,
        ent.sector    AS entity_sector,
-       COUNT(DISTINCT e.source) AS source_count,
-       COUNT(*)                 AS event_count,
-       GROUP_CONCAT(DISTINCT e.source) AS sources,
-       MAX(e.published_at) AS latest_at,
-       MIN(e.published_at) AS earliest_at,
        (SELECT MIN(published_at) FROM events e2
-        WHERE e2.primary_entity_id = e.primary_entity_id) AS first_seen_ever
-     FROM events e
-     LEFT JOIN entities ent ON ent.id = e.primary_entity_id
-     WHERE e.primary_entity_id IS NOT NULL
-       AND e.published_at >= ?
-     GROUP BY e.primary_entity_id
-     HAVING COUNT(DISTINCT e.source) >= ?
-     ORDER BY source_count DESC, event_count DESC, latest_at DESC
-     LIMIT ?`
+        WHERE e2.primary_entity_id = leaders.primary_entity_id) AS first_seen_ever
+     FROM leaders
+     LEFT JOIN entities ent ON ent.id = leaders.primary_entity_id
+     ORDER BY source_count DESC, event_count DESC, latest_at DESC, leaders.primary_entity_id`
       )
         .bind(since, minSources, limit)
         .all<ConvergenceRow>()
@@ -143,7 +147,6 @@ convergenceRoute.get('/', async (c) => {
 
   const recentQuery = async (): Promise<RecentEvent[]> => {
     if (entityIds.length === 0) return [];
-    const placeholders = entityIds.map(() => '?').join(',');
     return (
       (
         await c.env.DB.prepare(
@@ -155,13 +158,13 @@ convergenceRoute.get('/', async (c) => {
                   ORDER BY published_at DESC
                 ) AS rn
          FROM events
-         WHERE primary_entity_id IN (${placeholders})
+         WHERE primary_entity_id IN (SELECT value FROM json_each(?))
            AND published_at >= ?
        )
        WHERE rn <= 3
        ORDER BY primary_entity_id, published_at DESC`
         )
-          .bind(...entityIds, since)
+          .bind(JSON.stringify(entityIds), since)
           .all<RecentEvent>()
       ).results ?? []
     );
@@ -173,7 +176,6 @@ convergenceRoute.get('/', async (c) => {
   // market). We look back 12h to cover one cron-markets gap (4h cadence).
   const velocityQuery = async (): Promise<MarketVelocityRow[]> => {
     if (entityIds.length === 0) return [];
-    const placeholders = entityIds.map(() => '?').join(',');
     const velocityWindow = Math.floor(Date.now() / 1000) - 12 * 3600;
     return (
       (
@@ -204,7 +206,7 @@ convergenceRoute.get('/', async (c) => {
              ORDER BY (volume IS NULL) ASC, volume DESC, fetched_at DESC
            ) AS rn
          FROM market_quotes
-         WHERE entity_id IN (${placeholders})
+         WHERE entity_id IN (SELECT value FROM json_each(?))
            AND resolved = 0
            AND fetched_at >= ?
        )
@@ -217,7 +219,7 @@ convergenceRoute.get('/', async (c) => {
        FROM ranked
        WHERE rn = 1`
         )
-          .bind(...entityIds, velocityWindow)
+          .bind(JSON.stringify(entityIds), velocityWindow)
           .all<MarketVelocityRow>()
       ).results ?? []
     );
