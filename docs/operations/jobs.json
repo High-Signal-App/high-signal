@@ -638,7 +638,7 @@
       },
       "workflowFile": "workers/api/wrangler.toml [triggers]",
       "runtime": "cloudflare-worker",
-      "command": "Dispatch daily stages first. While the static IST edition is missing, reuse or recover its qualified snapshot at 04:00, 04:30 and 05:30 UTC; at 05:00 UTC refresh news once in fetch-only mode.",
+      "command": "Dispatch daily stages first. While the static IST edition is missing, reuse or recover its qualified snapshot at 04:00, 04:30 and 05:30 UTC; at 05:00 UTC refresh news once in fetch-only mode. For a published day, check regional candidates at 04:00 and 05:30 UTC even when workflow dispatch is disabled.",
       "workingDirectory": "workers/api",
       "bounds": {
         "timeoutMinutes": 0,

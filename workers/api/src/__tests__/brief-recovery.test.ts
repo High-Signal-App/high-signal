@@ -30,7 +30,7 @@ describe('static daily Brief scheduling', () => {
     expect(markers).toHaveBeenCalledTimes(8);
   });
 
-  it('preserves regional API recovery once for an already-published day and keeps feed dispatch independent', async () => {
+  it('rechecks regional candidates at the final slot after a published-day failure', async () => {
     const at = new Date('2026-12-04T04:00:00Z');
     const ensure = vi.fn(async () => {});
     const check = vi.fn(async () => {
@@ -47,6 +47,18 @@ describe('static daily Brief scheduling', () => {
       );
       expect(plan.map((v) => v.purpose)).toEqual(['digg', 'mts']);
       expect(check).toHaveBeenCalledOnce();
+      for (const time of ['04:30', '05:00', '05:30', '06:00']) {
+        const next = new Date(`2026-12-04T${time}:00Z`);
+        const due = await planBriefRecovery(
+          next,
+          workflowsDueAt(next),
+          ensure,
+          published('2026-12-04'),
+          check
+        );
+        expect(due.map((v) => v.purpose)).toEqual(['digg', 'mts']);
+        expect(check).toHaveBeenCalledTimes(time < '05:30' ? 1 : 2);
+      }
       expect(ensure).not.toHaveBeenCalled();
     } finally {
       vi.restoreAllMocks();

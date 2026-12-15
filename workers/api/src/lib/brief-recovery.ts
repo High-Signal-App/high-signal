@@ -34,9 +34,9 @@ export async function planBriefRecovery(
     console.warn('[cron] static edition marker unavailable', error);
   }
   if (missing === false) {
-    // Keep the post-publication guard's regional recovery on the primary daily
-    // tick. The five existing candidates require only one indexed read.
-    if (time === '04:00') {
+    // One final indexed check catches a missed or incomplete first pass.
+    // A complete regional set skips the rebuild on both ticks.
+    if (time === '04:00' || time === '05:30') {
       try {
         await checkPublishedCandidates();
       } catch (error) {

@@ -64,15 +64,14 @@ export default {
         .catch((err) => console.error('[cron] events rollup refresh failed:', err))
     );
     const due = workflowsDueAt(scheduledAt);
-    const workflows = env.GITHUB_WORKFLOW_TOKEN
-      ? planBriefRecovery(
-          scheduledAt,
-          due,
-          () => ensureBriefSnapshotForValidation(env),
-          () => env.BRIEF_CACHE?.get('brief:verified-static-day:v1') ?? Promise.resolve(null),
-          () => precomputeUnpublishedBrief(env)
-        )
-      : Promise.resolve(due);
+    // API candidates are local. Only the dispatch step requires a GitHub token.
+    const workflows = planBriefRecovery(
+      scheduledAt,
+      due,
+      () => ensureBriefSnapshotForValidation(env),
+      () => env.BRIEF_CACHE?.get('brief:verified-static-day:v1') ?? Promise.resolve(null),
+      () => precomputeUnpublishedBrief(env)
+    );
     ctx.waitUntil(
       workflows
         .then((workflows) => dispatchDueWorkflows(env, scheduledAt, { workflows }))
