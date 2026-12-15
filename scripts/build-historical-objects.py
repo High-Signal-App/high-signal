@@ -26,7 +26,7 @@ NEWS_FIELDS = """e.published_at,e.id,e.source,e.source_url,e.title,e.content,
 DETAIL_FIELDS = """e.id,e.source,e.source_url,e.title,e.content,e.primary_entity_id,
     n.name,e.published_at,e.ingested_at,d.raw_text,d.fetched_at,d.raw_hash,
     CASE WHEN json_valid(d.parsed_fields) THEN json_extract(d.parsed_fields,'$.discussionUrl') END,
-    d.canonical_url"""
+    d.canonical_url,e.source_document_id"""
 
 
 def family_match(source, family):
@@ -79,7 +79,8 @@ class Generation:
         ) as encoder:
             encoder.write(raw)
         packed = buffer.getvalue()
-        if len(packed) > 8 * 1024**2:
+        max_mib = 2 if key.startswith("detail/") else 8
+        if len(packed) > max_mib * 1024**2:
             raise ValueError(f"Object exceeds reader budget: {key}")
         path = self.directory / key
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -171,7 +172,7 @@ def build(source, directory):
             generation.news("exact/" + digest, rows)
         generation.write("exact/catalog.gz", sorted(catalog))
         generation.detail(db.execute(f"SELECT {DETAIL_FIELDS} {JOIN} ORDER BY e.id"))
-    manifest = {"version": 1, "objects": generation.objects}
+    manifest = {"version": 2, "objects": generation.objects}
     pending = directory / "manifest.partial"
     with pending.open("x", encoding="utf-8") as output:
         json.dump(manifest, output, sort_keys=True, separators=(",", ":"))
