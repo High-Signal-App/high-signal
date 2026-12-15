@@ -25,6 +25,8 @@ export type RecordProofRow = {
 };
 
 type Grant = {
+  documentId: string | null;
+  entityId: string | null;
   blockNumber: number;
   sha256: string;
   packedBytes: number;
@@ -77,9 +79,10 @@ const detailTuple = z.tuple([
   text,
   z.unknown(),
   text,
+  text,
 ]);
 
-function recordFromBlock(block: unknown, requestedId: string): RecordProofRow {
+function recordFromBlock(block: unknown, requestedId: string, grant: Grant): RecordProofRow {
   if (!Array.isArray(block) || !block.length || block.length > 96) {
     throw new Error('Invalid historical detail block');
   }
@@ -100,7 +103,10 @@ function recordFromBlock(block: unknown, requestedId: string): RecordProofRow {
     documentHash,
     discussionUrl,
     canonicalUrl,
+    documentId,
   ] = detailTuple.parse(matching[0]);
+  if (documentId !== grant.documentId || entity !== grant.entityId)
+    throw new Error('Historical grant provenance mismatch');
   return {
     id,
     source,
@@ -120,7 +126,7 @@ function recordFromBlock(block: unknown, requestedId: string): RecordProofRow {
 }
 
 const grantQuery = `
-  SELECT b.block_number AS blockNumber, b.sha256, b.packed_bytes AS packedBytes, b.raw_bytes AS rawBytes
+  SELECT g.document_id AS documentId, g.entity_id AS entityId, b.block_number AS blockNumber, b.sha256, b.packed_bytes AS packedBytes, b.raw_bytes AS rawBytes
   FROM historical_record_grants g JOIN historical_record_blocks b ON b.id=g.block_id
   WHERE g.id=? AND b.generation=?
 `;
@@ -159,12 +165,18 @@ export async function readHistoricalRecord(
   );
   const result = recordFromBlock(
     JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decoded)),
-    id
+    id,
+    grant
   );
   // The grant may have changed while fetching the object. Never serve the previous proof.
   const confirmed = await currentGrant();
   if (!confirmed) return undefined;
-  if (confirmed.blockNumber !== blockNumber || confirmed.sha256 !== sha256)
+  if (
+    confirmed.blockNumber !== blockNumber ||
+    confirmed.sha256 !== sha256 ||
+    confirmed.documentId !== grant.documentId ||
+    confirmed.entityId !== grant.entityId
+  )
     throw new Error('Historical grant changed');
   return result;
 }

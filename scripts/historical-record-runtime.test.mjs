@@ -59,6 +59,7 @@ const proof = [
   'hash',
   null,
   origin + '/source',
+  'doc',
 ];
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
@@ -154,6 +155,26 @@ test('workerd uses the same proof policy for a live and explicitly authorized co
     assert.equal((await request()).status, 404);
     await grant();
     assert.deepEqual(await request(), { ...live, gets: 1 });
+    for (const [doc, entity] of [
+      [null, 'entity'],
+      ['doc', null],
+      ['wrong', 'entity'],
+      ['doc', 'wrong'],
+    ]) {
+      await run(
+        'UPDATE historical_record_grants SET document_id=?, entity_id=? WHERE id=?',
+        doc,
+        entity,
+        id
+      );
+      assert.deepEqual((await request()).body, { id, available: false });
+    }
+    await run(
+      'UPDATE historical_record_grants SET document_id=?, entity_id=? WHERE id=?',
+      'doc',
+      'entity',
+      id
+    );
     const revokedDuringRead = await request({ 'test-revoke': '1' });
     assert.equal(revokedDuringRead.gets, 1);
     assert.equal(revokedDuringRead.status, 404);

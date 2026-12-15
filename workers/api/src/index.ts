@@ -27,7 +27,7 @@ async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContex
     }
     // A revoked record grant must not be bypassed by a pre-cutover edge cache entry.
     if (
-      env.HISTORICAL_RECORD_OBJECTS &&
+      env?.HISTORICAL_RECORD_OBJECTS &&
       env.HISTORICAL_RECORD_GENERATION &&
       /^\/data\/records\/[^/]+\/?$/.test(pathname)
     ) {
