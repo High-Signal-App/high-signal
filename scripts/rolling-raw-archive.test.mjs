@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureLocal, meteredReadOnly } from './rolling-raw-local-capture.mjs';
@@ -112,6 +113,21 @@ test('rolling archive defers recent rows, verifies durable objects, and repairs 
       .prepare('SELECT object_key,slot FROM archive_rows WHERE feed=? AND id=?')
       .get('events', 'a');
     const raw = await (await store.get(receipt.object_key)).arrayBuffer();
+    for (const extra of [0, 1]) {
+      const limited = new DatabaseSync(':memory:');
+      try {
+        const partial = await archiveRollingHistory({
+          ...opts,
+          ledger: limited,
+          maxPackedBytes: raw.byteLength + extra,
+        });
+        assert.equal(partial.archived, 1);
+        assert.equal(partial.byteBudgetReached, true);
+        assert.equal((await archiveRollingHistory({ ...opts, ledger: limited })).archived, 1);
+      } finally {
+        limited.close();
+      }
+    }
     assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(raw))), {
       version: 2,
       table: 'events',
@@ -252,11 +268,66 @@ test('owner-local capture preserves the disjoint clock boundary and uses no remo
     assert.equal(pack.rows[0][pack.columns.indexOf('id')], 'edge');
     assert.equal(ledger.prepare('SELECT count(*) n FROM archive_outbox').get().n, 0);
     assert.equal((await captureLocal(opts)).mode, 'already-ran');
+    // A worker can exit after the page commit but before local staging.
+    ledger
+      .prepare('INSERT INTO archive_outbox(object_key,packed) VALUES (?,?)')
+      .run(file, readFileSync(join(dir, file)));
+    for (const state of ['reserved', 'failed-closed']) {
+      ledger.prepare('UPDATE local_days SET status=? WHERE day=?').run(state, day);
+      await assert.rejects(captureLocal(opts), new RegExp(state + '.*pending the next UTC run'));
+    }
     assert.equal((await db.prepare('SELECT count(*) n FROM events').first()).n, 4);
+    const tomorrow = now + 86400000;
+    await captureLocal({
+      ...opts,
+      now: tomorrow,
+      day: new Date(tomorrow).toISOString().slice(0, 10),
+    });
+    assert.equal(ledger.prepare('SELECT count(*) n FROM archive_outbox').get().n, 0);
+    assert.equal(
+      ledger.prepare('SELECT count(*) n FROM local_staged WHERE object_key=?').get(file).n,
+      2
+    );
     const meter = meteredReadOnly(db, { reads: 0, statements: 0 });
     assert.throws(() => meter.prepare('DELETE FROM events'), /read queries/);
   } finally {
     ledger.close();
     await mf.dispose();
   }
+});
+
+test('dry run resolves both independently attached snapshot tables', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hs-archive-dry-'));
+  const events = join(dir, 'events.sqlite'),
+    docs = join(dir, 'docs.sqlite');
+  t.after(() => {
+    unlinkSync(events);
+    unlinkSync(docs);
+    rmdirSync(dir);
+  });
+  const e = new DatabaseSync(events),
+    d = new DatabaseSync(docs);
+  try {
+    e.exec(`CREATE TABLE events(id TEXT PRIMARY KEY,published_at INTEGER,ingested_at INTEGER,source_document_id TEXT);
+      CREATE INDEX events_ingested_at_idx ON events(ingested_at,id);
+      INSERT INTO events VALUES('e',1,${cutoff - 1},'doc')`);
+    d.exec(`CREATE TABLE source_documents(id TEXT PRIMARY KEY,created_at INTEGER,fetched_at INTEGER,published_at INTEGER,canonical_url TEXT);
+      CREATE INDEX source_documents_fetched_idx ON source_documents(fetched_at);
+      INSERT INTO source_documents VALUES('doc',1,${cutoff - 1},1,'https://example.test')`);
+  } finally {
+    e.close();
+    d.close();
+  }
+  const result = JSON.parse(
+    execFileSync(process.execPath, [
+      'scripts/rolling-raw-archive.mjs',
+      '--events-snapshot',
+      events,
+      '--documents-snapshot',
+      docs,
+      '--as-of',
+      new Date(now).toISOString(),
+    ])
+  );
+  assert.equal(result.archived, 2);
 });

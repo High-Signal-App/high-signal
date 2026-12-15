@@ -133,6 +133,18 @@ export function meteredReadOnly(db, meters) {
   };
 }
 
+function completedDay(ledger, day) {
+  const row = ledger.prepare('SELECT status FROM local_days WHERE day=?').get(day);
+  if (!row) return false;
+  if (row.status === 'complete') return true;
+  // Never spend the same day's read allowance twice, even if a process died
+  // before recording its usage. The next UTC run stages all committed pages.
+  const pending = ledger.prepare('SELECT COUNT(*) n FROM archive_outbox').get().n;
+  throw new Error(
+    `Capture ${day} is ${row.status}; ${pending} verified segments pending the next UTC run`
+  );
+}
+
 export async function captureLocal({
   db,
   ledger,
@@ -153,7 +165,7 @@ export async function captureLocal({
   ledger.exec('BEGIN IMMEDIATE');
   let allocation;
   try {
-    if (ledger.prepare('SELECT 1 FROM local_days WHERE day=?').get(day)) {
+    if (completedDay(ledger, day)) {
       ledger.exec('COMMIT');
       return { mode: 'already-ran', day };
     }
@@ -238,7 +250,7 @@ async function main() {
   try {
     // On retries the operator ledger enforces a single attempt, before connecting.
     const known = ledger.prepare("SELECT 1 FROM sqlite_master WHERE name='local_days'").get();
-    if (known && ledger.prepare('SELECT 1 FROM local_days WHERE day=?').get(day))
+    if (known && completedDay(ledger, day))
       return console.log(JSON.stringify({ mode: 'already-ran', day }));
     const wranglerPackage = JSON.parse(readFileSync(config.wranglerPackage));
     if (wranglerPackage.name !== 'wrangler' || wranglerPackage.version !== config.pinnedWrangler)
