@@ -35,7 +35,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       'BRIEF_CACHE',
       '--remote',
       '--ttl',
-      '86400',
+      '172800',
       '--config',
       '../../workers/api/wrangler.toml',
     ],

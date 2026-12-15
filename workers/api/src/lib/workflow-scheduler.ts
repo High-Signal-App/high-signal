@@ -48,7 +48,7 @@ export function workflowsDueAt(scheduledAt: Date): ScheduledWorkflow[] {
   ];
   const time = `${String(scheduledAt.getUTCHours()).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   const daily = DAILY_WORKFLOWS.get(time);
-  if (daily) due.push(daily);
+  if (daily) due.unshift(daily);
   return due;
 }
 
@@ -97,9 +97,9 @@ async function finishDispatch(
 export async function dispatchDueWorkflows(
   env: Pick<Env, 'DB' | 'GITHUB_WORKFLOW_TOKEN'>,
   scheduledAt: Date,
-  options: { fetch?: typeof fetch; attemptedAt?: Date } = {}
+  options: { fetch?: typeof fetch; attemptedAt?: Date; workflows?: ScheduledWorkflow[] } = {}
 ): Promise<WorkflowDispatchResult[]> {
-  const due = workflowsDueAt(scheduledAt);
+  const due = options.workflows ?? workflowsDueAt(scheduledAt);
   if (due.length === 0) return [];
 
   const slot = utcSlot(scheduledAt);
@@ -129,6 +129,7 @@ export async function dispatchDueWorkflows(
         `https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${item.workflow}/dispatches`,
         {
           method: 'POST',
+          signal: AbortSignal.timeout(10_000),
           headers: {
             Accept: 'application/vnd.github+json',
             Authorization: `Bearer ${env.GITHUB_WORKFLOW_TOKEN}`,
