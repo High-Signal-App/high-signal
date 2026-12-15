@@ -732,6 +732,12 @@ export const dailyBriefSnapshots = sqliteTable(
   (t) => [primaryKey({ columns: [t.date, t.region] })]
 );
 
+// Immutable day packs are populated only after a compatible reader is deployed.
+export const briefHistoryDays = sqliteTable('brief_history_days', {
+  digest: text('digest').primaryKey().notNull(),
+  gzipBase64: text('gzip_base64').notNull(),
+});
+
 // ─── Signal hit-rate cache (migration 0013) ───────────────────────────────
 // Precomputed hit-rate per signal type/family, refreshed hourly.
 

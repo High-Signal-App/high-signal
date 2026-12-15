@@ -5,6 +5,16 @@ const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).t
 const renderer = dataUrl(
   `export const DOQueueHandler=class {}; export const DOShardedTagCache=class {}; export const BucketCachePurge=class {}; export default {fetch: async request => { globalThis.__rendered++; return new Response('<html><main data-high-signal-public-cache="source-detail-v1">'+new URL(request.url).pathname+new URL(request.url).searchParams.get('date')+'</main></html>', {headers:{'content-type':'text/html','cache-control':'private, no-cache, no-store, max-age=0, must-revalidate'}}); }};`
 );
+const summaryModule = new URL('../apps/web/cache-summary.mjs', import.meta.url).href;
+const countedSummary = dataUrl(`
+  import { createCacheSummary as create } from ${JSON.stringify(summaryModule)};
+  export function createCacheSummary() {
+    const summarize = create();
+    return (...args) => {
+      globalThis.__cacheObservations++;
+      return summarize(...args);
+    };
+  }`);
 let source = readFileSync(new URL('../apps/web/legacy-worker.mjs', import.meta.url), 'utf8');
 source = source.replace(/from '([^']+)'/g, (_, path) => {
   const url =
@@ -16,13 +26,16 @@ source = source.replace(/from '([^']+)'/g, (_, path) => {
           ? dataUrl("export const CACHE_BUILD_ID='test-build'")
           : path === './app-health.mjs'
             ? dataUrl('export function observeWebRequest() {}')
-            : new URL(`../apps/web/${path}`, import.meta.url).href;
+            : path === './cache-summary.mjs'
+              ? countedSummary
+              : new URL(`../apps/web/${path}`, import.meta.url).href;
   return `from '${url}'`;
 });
 const { default: worker } = await import(dataUrl(source));
 const entries = new Map();
 const original = globalThis.caches;
 globalThis.__rendered = 0;
+globalThis.__cacheObservations = 0;
 globalThis.caches = {
   default: {
     async match(key) {
@@ -59,6 +72,13 @@ try {
     );
     await Promise.all(pending);
   }
+  assert.equal(globalThis.__cacheObservations, 0, 'ordinary traffic skips cache diagnostics');
+  await worker.fetch(
+    new Request('https://highsignal.app/data/source0?date=2026-10-09'),
+    { APP_HEALTH_DIAGNOSTICS: '1' },
+    { waitUntil() {} }
+  );
+  assert.equal(globalThis.__cacheObservations, 1, 'operators can still opt into the summary');
   assert.equal(globalThis.__rendered, 20);
   assert.ok(
     hits / (hits + misses) >= 0.95,
@@ -229,7 +249,6 @@ try {
   assert.equal(requestWindow.ended_at, 65_000);
   assert.equal(requestWindow.hits, 2);
 
-  let delayedPut;
   const delayedWindows = [];
   const delayedSummary = createCacheSummary(
     () => clock,
@@ -241,7 +260,7 @@ try {
   ]);
   clock += 60_000;
   delayedSummary(new Response(null), false);
-  delayedPut = delayedSummary.recordPutOutcome;
+  const delayedPut = delayedSummary.recordPutOutcome;
   clock += 60_000;
   delayedPut('fulfilled');
   clock += 60_000;
@@ -259,4 +278,5 @@ try {
 } finally {
   globalThis.caches = original;
   delete globalThis.__rendered;
+  delete globalThis.__cacheObservations;
 }
