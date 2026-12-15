@@ -2,10 +2,15 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { app, type Env } from './app';
 import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
-import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
+import {
+  handlePublicApiCache,
+  isPublicCacheRequest,
+  publicApiCrawlerResponse,
+} from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
-import { dispatchDueWorkflows } from './lib/workflow-scheduler';
-import { precomputeBriefSnapshots } from './routes/brief';
+import { dispatchDueWorkflows, workflowsDueAt } from './lib/workflow-scheduler';
+import { ensureBriefSnapshotForValidation, precomputeUnpublishedBrief } from './routes/brief';
+import { planBriefRecovery } from './lib/brief-recovery';
 import { observeApiRequest } from './app-health';
 
 async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContext) {
@@ -19,6 +24,15 @@ async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContex
     }
     if (pathname === '/mcp') {
       response = await handleHighSignalMcpRequest(request, env, ctx);
+      return response;
+    }
+    // A revoked record grant must not be bypassed by a pre-cutover edge cache entry.
+    if (
+      env?.HISTORICAL_RECORD_OBJECTS &&
+      env.HISTORICAL_RECORD_GENERATION &&
+      /^\/data\/records\/[^/]+\/?$/.test(pathname)
+    ) {
+      response = await app.fetch(request, env, ctx);
       return response;
     }
     const cache =
@@ -44,37 +58,39 @@ export class PublicApi extends WorkerEntrypoint<Env> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const crawlerResponse = publicApiCrawlerResponse(request);
+    if (crawlerResponse) return crawlerResponse;
     if (isPublicCacheRequest(request) && ctx?.exports?.PublicApi) {
       return ctx.exports.PublicApi.fetch(request);
     }
     return handleApiRequest(request, env, ctx);
   },
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    // Keep the public brief warm and use Cloudflare's reliable half-hour clock
-    // as the control plane for GitHub-hosted ingestion. Dispatching remains
-    // fail-closed until the repository-scoped token is explicitly provisioned.
-    ctx.waitUntil(
-      precomputeBriefSnapshots(env)
-        .then((result) => {
-          if (!result.globalPublished) {
-            console.error('[cron] global brief precompute did not publish', result);
-          }
-        })
-        .catch((err) => console.error('[cron] brief precompute failed:', err))
-    );
+    const scheduledAt = new Date(event.scheduledTime);
     // Keeps `/data/sources` and `/data/sources/:id` off the whole-table
     // aggregate they used to recompute per cache miss. The rebuild is skipped
     // whenever it would produce the identical answer, so a quiet half hour
     // costs two bounded probes rather than a 440k-row scan.
     ctx.waitUntil(
-      refreshEventsSourceRollup(env, db(env.DB), new Date(event.scheduledTime))
+      refreshEventsSourceRollup(env, db(env.DB), scheduledAt)
         .then((result) => {
           if (result.rebuilt) console.log('[cron] events rollup rebuilt', result);
         })
         .catch((err) => console.error('[cron] events rollup refresh failed:', err))
     );
+    const due = workflowsDueAt(scheduledAt);
+    // API candidates are local. Only the dispatch step requires a GitHub token.
+    const workflows = planBriefRecovery(
+      scheduledAt,
+      due,
+      () => ensureBriefSnapshotForValidation(env, scheduledAt),
+      () => env.BRIEF_CACHE?.get('brief:verified-static-day:v1') ?? Promise.resolve(null),
+      () => precomputeUnpublishedBrief(env, scheduledAt),
+      new Date()
+    );
     ctx.waitUntil(
-      dispatchDueWorkflows(env, new Date(event.scheduledTime))
+      workflows
+        .then((workflows) => dispatchDueWorkflows(env, scheduledAt, { workflows }))
         .then((results) => {
           for (const result of results) {
             if (result.status === 'failed')

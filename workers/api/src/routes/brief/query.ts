@@ -2,6 +2,7 @@
  * Daily brief D1 queries: public sections, snapshots, and feeds.
  */
 
+import { sourceDocumentText } from '../../lib/source-document-text';
 import { and, asc, desc, eq, inArray, gte, lt, isNull, sql } from 'drizzle-orm';
 import {
   assessSignalQuality,
@@ -28,6 +29,7 @@ import {
   type SignalFamily,
 } from '@high-signal/shared';
 import { db, schema } from '../../db';
+import { BriefArchiveUnavailable, resolveBriefJson } from '../../lib/brief-history-archive';
 import {
   d1QueryChunks,
   serializeClaimEvidenceLink,
@@ -891,7 +893,7 @@ export async function buildNews(
         ingestedAt: schema.events.ingestedAt,
         title: schema.events.title,
         content: schema.events.content,
-        retainedText: schema.sourceDocuments.rawText,
+        retainedText: sourceDocumentText,
         discussionUrl: sql<unknown>`case when json_valid(${schema.sourceDocuments.parsedFields})
           then json_extract(${schema.sourceDocuments.parsedFields}, '$.discussionUrl') end`,
         primaryEntityId: schema.events.primaryEntityId,
@@ -953,8 +955,12 @@ export async function tryGetPrecomputedSnapshot(
       )
       .limit(1);
     if (rows.length === 0) return null;
-    return JSON.parse(rows[0].briefJson) as BriefSnapshot;
-  } catch {
+    const stored = rows[0].briefJson;
+    const parsed = JSON.parse(stored);
+    const resolved = await resolveBriefJson(database, stored, date, region, parsed);
+    return (resolved === stored ? parsed : JSON.parse(resolved)) as BriefSnapshot;
+  } catch (error) {
+    if (error instanceof BriefArchiveUnavailable) throw error;
     // Table might not exist yet (pre-migration) — silently fall back.
     return null;
   }

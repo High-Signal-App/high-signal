@@ -6,7 +6,8 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install_from_pyproject("pyproject.toml")
+    # Use the same JSON dependency exclusion as GitHub Actions and local ingestion.
+    .uv_sync(frozen=False, extra_options="--no-dev")
     .env({"PYTHONPATH": "/root"})
     .add_local_dir("src/high_signal_ingest", "/root/high_signal_ingest")
 )

@@ -19,7 +19,9 @@ import { trackRecordRoute } from './routes/track-record';
 import { unmappedRoute } from './routes/unmapped';
 import { stockDataRoute } from './routes/stock-data';
 
-export type Env = {
+import type { HistoricalRecordBindings } from './lib/historical-record';
+
+export type Env = HistoricalRecordBindings & {
   DB: D1Database;
   ENVIRONMENT: string;
   ADMIN_TOKEN?: string;

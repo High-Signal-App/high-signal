@@ -53,3 +53,7 @@ declare module 'node:child_process' {
     }
   ): string;
 }
+
+declare module 'node:zlib' {
+  export function gzipSync(data: string): { toString(encoding: 'base64'): string };
+}

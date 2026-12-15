@@ -7,6 +7,7 @@ import {
   publicRecordHtmlSelection,
 } from '../apps/web/public-record-html.mjs';
 
+const shell = '<html data-record-reader="v1"></html>';
 const request = (path, options) => new Request(`https://highsignal.app${path}`, options);
 
 test('only anonymous record HTML enters the compiled reader', () => {
@@ -74,15 +75,13 @@ test('protected and router requests cannot read a public record cache or binding
 });
 
 test('a missing or invalid compiled shell preserves the existing renderer without reading records', async () => {
-  for (const response of [
-    new Response('missing', { status: 404 }),
-    new Response('<main>wrong build</main>'),
-  ]) {
+  for (const invalid of [undefined, '<main>wrong build</main>']) {
+    let reads = 0;
     const env = {
-      ASSETS: { fetch: async () => response },
       API: {
         fetch() {
-          throw new Error('Record read before a valid shell');
+          reads++;
+          return Response.json({});
         },
       },
     };
@@ -90,11 +89,15 @@ test('a missing or invalid compiled shell preserves the existing renderer withou
       await handlePublicRecordHtml(
         request('/data/records/record-0000'),
         env,
-        { waitUntil() {} },
-        { cacheBuildId: 'valid-build' }
+        {},
+        {
+          cacheBuildId: 'valid-build',
+          shell: invalid,
+        }
       ),
       null
     );
+    assert.equal(reads, 0);
   }
 });
 
@@ -173,8 +176,10 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
       documentFetchedAt: null,
     };
     const entries = new Map();
+    const lookups = [];
     const cache = {
       async match(key) {
+        lookups.push(new URL(key.url).pathname);
         return entries.get(key.url)?.clone();
       },
       async put(key, response) {
@@ -182,7 +187,6 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
       },
     };
     const env = {
-      ASSETS: { fetch: async () => new Response('<html data-record-reader="v1"></html>') },
       API: { fetch: async () => Response.json(record) },
     };
     const cacheOutcomes = [];
@@ -196,6 +200,7 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
     const options = {
       cache,
       cacheBuildId: 'test-build',
+      shell,
       onCacheOutcome: (outcome) => cacheOutcomes.push(outcome),
       onPutOutcome: (outcome) => putOutcomes.push(outcome),
     };
@@ -205,6 +210,7 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
       ctx,
       options
     );
+    assert.deepEqual(lookups, ['/_private/reader-cache/test-build/record/record-0000']);
     assert.equal(cold.headers.get('x-edge-cache'), 'MISS');
     assert.equal(cold.headers.get('cache-control'), 'public, max-age=60, s-maxage=300');
     assert.deepEqual(cacheOutcomes[0], {
@@ -229,7 +235,6 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
 
     const headOutcomes = [];
     const missingEnv = {
-      ASSETS: env.ASSETS,
       API: { fetch: async () => new Response(null, { status: 404 }) },
     };
     const head = await handlePublicRecordHtml(
@@ -246,6 +251,7 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
           },
         },
         cacheBuildId: 'test-build',
+        shell,
         onCacheOutcome: (outcome) => headOutcomes.push(outcome),
         onPutOutcome: () => assert.fail('HEAD must not schedule a put'),
       }
@@ -280,6 +286,7 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
           },
         },
         cacheBuildId: 'test-build',
+        shell,
         onCacheOutcome: (outcome) => failedCacheOutcomes.push(outcome),
         onPutOutcome: (outcome) => failedPutOutcomes.push(outcome),
       }
@@ -302,6 +309,7 @@ test('record cache diagnostics aggregate state, warm hits, HEAD misses, and put 
       {
         cache,
         cacheBuildId: 'test-build',
+        shell,
         onPutOutcome(outcome) {
           if (outcome === 'fulfilled') throw new Error('diagnostic callback failed');
         },

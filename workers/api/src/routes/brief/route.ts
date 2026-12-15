@@ -14,7 +14,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { desc, sql } from 'drizzle-orm';
+import { desc, gte, sql } from 'drizzle-orm';
 import {
   buildBriefEditionReceipt,
   categoryStatesForSnapshot,
@@ -32,6 +32,7 @@ import {
   type Region,
 } from '@high-signal/shared';
 import { db, schema } from '../../db';
+import { briefArchivePointer, BriefArchiveUnavailable } from '../../lib/brief-history-archive';
 import { refreshBriefSnapshotEvidence } from '../../lib/signal-quality';
 import { safe, safeCategory, withBriefNews } from './compose';
 import {
@@ -157,9 +158,16 @@ async function handleDailyBriefRequest(c: Context<{ Bindings: Env }>) {
     setServerTiming(c, timings, diagnostics);
     return c.json(shared.hit, 200);
   }
-  const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
-  await shared.store(response);
-  return response;
+  try {
+    const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
+    await shared.store(response);
+    return response;
+  } catch (error) {
+    if (!(error instanceof BriefArchiveUnavailable)) throw error;
+    return c.json({ error: 'brief_archive_unavailable' }, 503, {
+      'Cache-Control': 'private, no-store',
+    });
+  }
 }
 
 async function serveDailyBrief(
@@ -499,7 +507,8 @@ async function precomputeBriefRegion(
   database: ReturnType<typeof db>,
   region: Region,
   today: string,
-  nowIso: string
+  nowIso: string,
+  preserveExisting: boolean
 ): Promise<BriefPrecomputeRegionResult> {
   try {
     const existing = await tryGetPrecomputedSnapshot(database, today, region);
@@ -545,15 +554,15 @@ async function precomputeBriefRegion(
       return { region, status: 'rejected', counts: receipt.counts, issues: receipt.issues };
     }
 
-    await database
-      .insert(schema.dailyBriefSnapshots)
-      .values({
-        date: today,
-        region,
-        briefJson: JSON.stringify(publishedSnapshot),
-        computedAt: nowIso,
-      })
-      .onConflictDoUpdate({
+    const insert = database.insert(schema.dailyBriefSnapshots).values({
+      date: today,
+      region,
+      briefJson: JSON.stringify(publishedSnapshot),
+      computedAt: nowIso,
+    });
+    if (preserveExisting) await insert.onConflictDoNothing();
+    else
+      await insert.onConflictDoUpdate({
         target: [schema.dailyBriefSnapshots.date, schema.dailyBriefSnapshots.region],
         set: { briefJson: JSON.stringify(publishedSnapshot), computedAt: nowIso },
       });
@@ -567,16 +576,52 @@ async function precomputeBriefRegion(
   }
 }
 
-export async function precomputeBriefSnapshots(env: {
-  DB: D1Database;
-  BRIEF_CACHE?: KVNamespace;
-}): Promise<BriefPrecomputeResult> {
+async function missingRegionalCandidates(database: D1Database, day: string) {
+  const placeholders = PRECOMPUTED_REGIONS.map(() => '?').join(',');
+  const { results } = await database
+    .prepare(
+      `SELECT region FROM daily_brief_snapshots WHERE date=? AND region IN (${placeholders})`
+    )
+    .bind(day, ...PRECOMPUTED_REGIONS)
+    .all<{ region: Region }>();
+  const present = new Set(results.map((row) => row.region));
+  return PRECOMPUTED_REGIONS.filter((region) => !present.has(region));
+}
+
+type PrecomputeEnvironment = { DB: D1Database; BRIEF_CACHE?: KVNamespace };
+
+/** The scheduled path may fill gaps, but never replace a published candidate. */
+export async function precomputeUnpublishedBrief(
+  env: PrecomputeEnvironment,
+  scheduledAt = new Date()
+) {
+  const day = istDay(scheduledAt);
+  if (day !== istDay()) throw new Error('expired Brief recovery slot');
+  const missing = await missingRegionalCandidates(env.DB, day);
+  if (missing.length === 0) return null;
+  const result = await computeRegions(env, day, missing, true);
+  if (result.regions.some((item) => item.status !== 'published'))
+    throw new Error('incomplete regional Brief recovery');
+  return result;
+}
+
+export async function precomputeBriefSnapshots(
+  env: PrecomputeEnvironment
+): Promise<BriefPrecomputeResult> {
+  return computeRegions(env, istDay(), PRECOMPUTED_REGIONS, false);
+}
+
+async function computeRegions(
+  env: PrecomputeEnvironment,
+  date: string,
+  requested: Region[],
+  preserveExisting: boolean
+): Promise<BriefPrecomputeResult> {
   const database = db(env.DB);
-  const date = istDay();
   const nowIso = new Date().toISOString();
   const regions: BriefPrecomputeRegionResult[] = [];
-  for (const region of PRECOMPUTED_REGIONS) {
-    const result = await precomputeBriefRegion(database, region, date, nowIso);
+  for (const region of requested) {
+    const result = await precomputeBriefRegion(database, region, date, nowIso, preserveExisting);
     if (result.status === 'published' && env.BRIEF_CACHE) {
       try {
         await env.BRIEF_CACHE.delete(dailyBriefCacheKey(region, date));
@@ -597,6 +642,17 @@ export async function precomputeBriefSnapshots(env: {
   };
 }
 
+export async function ensureBriefSnapshotForValidation(
+  env: PrecomputeEnvironment,
+  scheduledAt = new Date()
+): Promise<void> {
+  const recovered = await precomputeUnpublishedBrief(env, scheduledAt);
+  if (recovered?.globalPublished) return;
+  const current = await tryGetPrecomputedSnapshot(db(env.DB), istDay(scheduledAt), 'global');
+  if (!current || !buildDailyBriefReceipt(current).publishable)
+    throw new Error('global Brief candidate requires manual refresh');
+}
+
 /**
  * GET /brief/dates — list all dates that have at least one precomputed
  * brief snapshot. Used by the archive index page to render the list of
@@ -611,6 +667,7 @@ briefRoute.get('/dates', async (c) => {
       c.env.TURNSTILE_SECRET
     );
     if (historyGranted) c.header('Cache-Control', 'private, no-store');
+    const now = new Date();
     const rows = await database
       .select({
         date: schema.dailyBriefSnapshots.date,
@@ -621,6 +678,7 @@ briefRoute.get('/dates', async (c) => {
         >`max(case when ${schema.dailyBriefSnapshots.region} = 'global' then ${schema.dailyBriefSnapshots.briefJson} end)`,
       })
       .from(schema.dailyBriefSnapshots)
+      .where(historyGranted ? undefined : gte(schema.dailyBriefSnapshots.date, istDay(now, -1)))
       // d1-scan: reviewed-unbounded issue=#145 reason=one row per day-region with a 500-date response ceiling
       .groupBy(schema.dailyBriefSnapshots.date)
       .orderBy(desc(schema.dailyBriefSnapshots.date))
@@ -628,12 +686,19 @@ briefRoute.get('/dates', async (c) => {
 
     return c.json({
       dates: rows
-        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date))
+        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date, now))
         .map((r) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {
             try {
-              discovery = summarizeBriefDiscovery(JSON.parse(r.globalBriefJson) as BriefSnapshot);
+              const parsed = JSON.parse(r.globalBriefJson);
+              const pointer = briefArchivePointer(parsed, r.date, 'global');
+              discovery = pointer
+                ? {
+                    publicItemCount: pointer.publicItemCount,
+                    citedItemCount: pointer.citedItemCount,
+                  }
+                : summarizeBriefDiscovery(parsed as BriefSnapshot);
             } catch {
               // A malformed snapshot is not safe to advertise for discovery.
             }

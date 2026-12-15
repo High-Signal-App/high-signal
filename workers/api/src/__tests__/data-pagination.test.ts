@@ -129,6 +129,44 @@ describe('keyset cursor codec', () => {
 });
 
 describe('GET /data/sources/:id pagination', () => {
+  it('seeks directly to old GDELT history while including new variants beyond the rollup', async () => {
+    seedEvents(d1, [
+      ...tiedBatch('gdelt:old', NOW - 60 * DAY, 3000, 'gd-old'),
+      ...tiedBatch('gdelt_other', NOW - 30 * DAY, 3000, 'gd-other'),
+    ]);
+    await refreshEventsSourceRollup(env(), db(d1.binding), new Date(NOW * 1000));
+    // Newly discovered variants and backdated ingestion must affect this page
+    // even when neither the rollup nor its ingestion watermark knows of them.
+    seedEvents(d1, [
+      { id: 'gd-new', source: 'GdElT:New', publishedAt: NOW + DAY, ingestedAt: NOW - 90 * DAY },
+      { id: 'wrong', source: 'GDELT_Upper', publishedAt: NOW + 2 * DAY, ingestedAt: NOW },
+    ]);
+    const prepares = vi.spyOn(d1.binding, 'prepare');
+    const first = await get('/data/sources/gdelt?limit=2');
+    expect(first.status).toBe(200);
+    expect((first.body['events'] as PageEvent[]).map((row) => row.source)).toEqual([
+      'GdElT:New',
+      'gdelt_other',
+    ]);
+    expect(prepares.mock.calls.some(([query]) => query.includes('WITH RECURSIVE initials'))).toBe(
+      true
+    );
+    const offset = await get('/data/sources/gdelt?limit=2&offset=2');
+    prepares.mockClear();
+    const cursor = await get(`/data/sources/gdelt?limit=2&cursor=${first.body['nextCursor']}`);
+    expect(cursor.body['events']).toEqual(offset.body['events']);
+    expect(prepares.mock.calls.some(([query]) => query.includes('WITH RECURSIVE initials'))).toBe(
+      false
+    );
+
+    // Exceed the name-enumeration budget before the new matching source sorts.
+    d1.exec(`WITH RECURSIVE n(v) AS (SELECT 0 UNION ALL SELECT v+1 FROM n WHERE v<299)
+      INSERT INTO events (id,source,source_url,published_at,raw_hash,ingested_at)
+      SELECT 'pad-'||v,'GA'||v,'https://example.test/pad-'||v,${NOW},'pad-'||v,${NOW} FROM n`);
+    const capped = await get('/data/sources/gdelt?limit=2');
+    expect(capped.body).toEqual(first.body);
+  });
+
   it('keeps cursor and offset pages identical for an old, large multi-source family', async () => {
     seedEvents(d1, [
       ...tiedBatch('us-gov-api:alpha', NOW - 40 * DAY, 3001, 'gov-a'),

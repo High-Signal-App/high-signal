@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   buildImprovements: vi.fn(async () => []),
   buildWatching: vi.fn(async () => []),
   buildIntentBriefItems: vi.fn(async () => []),
+  insertMissing: vi.fn(async (_row: { region: string }) => undefined),
   insertBriefSnapshot: vi.fn(async (_options: { set: { briefJson: string } }) => undefined),
 }));
 
@@ -28,7 +29,10 @@ vi.mock('../db', async (importOriginal) => {
     db: () => ({
       mocked: true,
       insert: () => ({
-        values: () => ({ onConflictDoUpdate: mocks.insertBriefSnapshot }),
+        values: (row: { region: string }) => ({
+          onConflictDoUpdate: mocks.insertBriefSnapshot,
+          onConflictDoNothing: () => mocks.insertMissing(row),
+        }),
       }),
     }),
   };
@@ -58,7 +62,12 @@ import {
   parseDailyBriefRequest,
   safeCategory,
 } from '../routes/brief';
-import { dailySignalEdition, precomputeBriefSnapshots } from '../routes/brief/route';
+import {
+  dailySignalEdition,
+  ensureBriefSnapshotForValidation,
+  precomputeBriefSnapshots,
+  precomputeUnpublishedBrief,
+} from '../routes/brief/route';
 import { buildReaderEdition, istDay, type BriefSnapshot } from '@high-signal/shared';
 import { createHistoryGrant } from '../lib/history-access';
 import { app as apiApp } from '../app';
@@ -970,6 +979,75 @@ describe('brief precompute', () => {
         evidence_status: 'official',
       },
     ]);
+  });
+
+  it('skips the scheduled rebuild only for a verified static date with all regional candidates', async () => {
+    const day = istDay();
+    const regions = ['global', 'north-america', 'europe', 'south-asia', 'east-asia'];
+    const get = vi.fn(async () => day);
+    const all = vi.fn(async () => ({ results: regions.map((region) => ({ region })) }));
+    const bind = vi.fn(() => ({ all }));
+    const clock = {
+      DB: { prepare: vi.fn(() => ({ bind })) } as unknown as D1Database,
+      BRIEF_CACHE: { get, delete: vi.fn(async () => {}) } as unknown as KVNamespace,
+    };
+    expect(await precomputeUnpublishedBrief(clock)).toBeNull();
+    expect(bind).toHaveBeenCalledWith(day, ...regions);
+    expect(mocks.buildNews).not.toHaveBeenCalled();
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+
+    regions.pop();
+    await precomputeUnpublishedBrief(clock);
+    expect(mocks.insertMissing).toHaveBeenCalledTimes(1);
+    expect(mocks.insertMissing).toHaveBeenCalledWith(
+      expect.objectContaining({ region: 'east-asia' })
+    );
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+    all.mockRejectedValueOnce(new Error('D1 timed out'));
+    await expect(precomputeUnpublishedBrief(clock)).rejects.toThrow('D1 timed out');
+    expect(mocks.insertMissing).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects delayed slots and reports a failed regional recovery even if global succeeds', async () => {
+    const all = vi.fn(async () => ({ results: [] }));
+    const clock = { DB: { prepare: () => ({ bind: () => ({ all }) }) } as unknown as D1Database };
+    await expect(
+      ensureBriefSnapshotForValidation(clock, new Date('2000-01-01T04:00:00Z'))
+    ).rejects.toThrow('expired');
+    expect(all).not.toHaveBeenCalled();
+    mocks.insertMissing
+      .mockImplementationOnce(async () => {})
+      .mockRejectedValueOnce(new Error('write failed'));
+    await expect(ensureBriefSnapshotForValidation(clock)).rejects.toThrow('incomplete');
+    expect(mocks.insertMissing).toHaveBeenCalledTimes(5);
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('recovers only missing candidates and preserves a complete set', async () => {
+    const news = await mocks.buildNews();
+    mocks.buildNews.mockClear();
+    mocks.tryGetPrecomputedSnapshot.mockResolvedValue({
+      generatedAt: new Date().toISOString(),
+      region: 'global',
+      news,
+      stocks: [],
+      ideas: [],
+      trends: [],
+    });
+    const regions = ['global', 'north-america', 'europe', 'south-asia', 'east-asia'];
+    const all = vi.fn(async () => ({ results: regions.map((region) => ({ region })) }));
+    const clock = { DB: { prepare: () => ({ bind: () => ({ all }) }) } as unknown as D1Database };
+    await ensureBriefSnapshotForValidation(clock);
+    expect(mocks.buildNews).not.toHaveBeenCalled();
+    regions.pop();
+    await ensureBriefSnapshotForValidation(clock);
+    expect(mocks.insertMissing).toHaveBeenCalledTimes(1);
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
+    expect(all).toHaveBeenCalledTimes(2);
+    regions.push('east-asia');
+    mocks.tryGetPrecomputedSnapshot.mockResolvedValue(null);
+    await expect(ensureBriefSnapshotForValidation(clock)).rejects.toThrow('manual refresh');
+    expect(mocks.insertBriefSnapshot).not.toHaveBeenCalled();
   });
 
   it('stores a news-only edition and scopes stock reads to its exact IST day', async () => {

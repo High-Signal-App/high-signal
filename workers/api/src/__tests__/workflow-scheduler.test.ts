@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dispatchDueWorkflows, workflowsDueAt } from '../lib/workflow-scheduler';
 
-function mockDb(options: { duplicate?: boolean } = {}) {
+function mockDb(options: { duplicate?: boolean; applied?: boolean } = {}) {
   const statements: Array<{ sql: string; values: unknown[] }> = [];
   return {
     statements,
@@ -12,6 +12,7 @@ function mockDb(options: { duplicate?: boolean } = {}) {
           values = incoming;
           statements.push({ sql, values });
           return {
+            first: vi.fn(async () => (options.applied ? { ready: 1 } : null)),
             run: vi.fn(async () => ({
               meta: {
                 changes:
@@ -26,6 +27,31 @@ function mockDb(options: { duplicate?: boolean } = {}) {
 }
 
 describe('Cloudflare workflow scheduler', () => {
+  it.each([false, true])(
+    'gates recovery validation on the local handoff (applied=%s)',
+    async (applied) => {
+      const db = mockDb({ applied });
+      const scheduledAt = new Date('2026-08-29T04:30:00Z');
+      const results = await dispatchDueWorkflows(
+        {
+          DB: db as unknown as D1Database,
+          LOCAL_ATTENTION_HANDOFF: 'daily',
+          GITHUB_WORKFLOW_TOKEN: 'test-token',
+        },
+        scheduledAt,
+        {
+          workflows: [
+            { workflow: 'cron-validate-brief.yml', purpose: 'validate' },
+            ...workflowsDueAt(scheduledAt),
+          ],
+          fetch: async () => new Response(null, { status: 204 }),
+        }
+      );
+      expect(db.statements[0]?.values).toEqual(['2026-08-29']);
+      expect(results.map((r) => r.purpose)).toEqual(applied ? ['validate'] : []);
+    }
+  );
+
   it('maps exact archive and half-hour slots to their daily stages', () => {
     expect(workflowsDueAt(new Date('2026-08-29T00:17:00Z'))).toEqual([
       {
@@ -39,15 +65,15 @@ describe('Cloudflare workflow scheduler', () => {
       },
     ]);
     expect(workflowsDueAt(new Date('2026-08-29T02:30:00Z'))).toEqual([
+      { workflow: 'cron-ingest.yml', purpose: 'ingest' },
       { workflow: 'cron-digg.yml', purpose: 'digg' },
       { workflow: 'cron-mts.yml', purpose: 'mts' },
-      { workflow: 'cron-ingest.yml', purpose: 'ingest' },
     ]);
-    expect(workflowsDueAt(new Date('2026-08-29T03:30:00Z'))[2]).toEqual({
+    expect(workflowsDueAt(new Date('2026-08-29T03:30:00Z'))[0]).toEqual({
       workflow: 'cron-publish.yml',
       purpose: 'publish',
     });
-    expect(workflowsDueAt(new Date('2026-08-29T04:00:00Z'))[2]).toEqual({
+    expect(workflowsDueAt(new Date('2026-08-29T04:00:00Z'))[0]).toEqual({
       workflow: 'cron-validate-brief.yml',
       purpose: 'validate',
     });
@@ -115,9 +141,9 @@ describe('Cloudflare workflow scheduler', () => {
     ]);
     expect(fetcher).toHaveBeenCalledTimes(3);
     const calls = fetcher.mock.calls as unknown as Array<[string, RequestInit]>;
-    expect(calls[1]?.[0]).toContain('/workflows/cron-mts.yml/dispatches');
-    expect(calls[2]?.[0]).toContain('/workflows/cron-ingest.yml/dispatches');
-    expect(calls[2]?.[1]).toMatchObject({
+    expect(calls[2]?.[0]).toContain('/workflows/cron-mts.yml/dispatches');
+    expect(calls[0]?.[0]).toContain('/workflows/cron-ingest.yml/dispatches');
+    expect(calls[0]?.[1]).toMatchObject({
       method: 'POST',
       body: JSON.stringify({ ref: 'main' }),
     });

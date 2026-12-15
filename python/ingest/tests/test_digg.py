@@ -63,6 +63,7 @@ def test_parse_and_normalize_cluster_preserves_attention_without_evidence_credit
     assert stored["format"] == "high-signal-digg-gzip-v1"
     restored = json.loads(gzip.decompress(base64.b64decode(stored["base64"], validate=True)))
     assert restored == payload
+    assert list(restored["clusters"][0]) == list(cluster["rawPayload"])
     assert digg.payload_hash(restored) == feed["rawPayloadHash"]
     assert stored == digg.compact_raw_payload(payload)
 

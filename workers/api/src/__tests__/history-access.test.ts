@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { istDay, isProtectedHistoryDay, recentHistoryStart } from '@high-signal/shared';
 import { createHistoryGrant, verifyHistoryGrant } from '../lib/history-access';
+import { createSqliteD1 } from '../../test/sqlite-d1';
+import { briefRoute } from '../routes/brief';
 import { historyRoute } from '../routes/history';
 
 const SECRET = 'test-turnstile-secret-that-is-long-enough';
@@ -86,5 +88,49 @@ describe('history access route', () => {
       env
     );
     expect(response.status).toBe(403);
+  });
+});
+
+describe('Brief archive date listing', () => {
+  it('bounds anonymous database access at yesterday and preserves granted history', async () => {
+    const d1 = createSqliteD1();
+    const prepare = vi.spyOn(d1.binding, 'prepare');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-03T18:30:00Z'));
+      d1.exec(`
+        CREATE TABLE daily_brief_snapshots (date TEXT NOT NULL, region TEXT NOT NULL,
+          brief_json TEXT NOT NULL, computed_at TEXT NOT NULL, PRIMARY KEY(date,region));
+        INSERT INTO daily_brief_snapshots VALUES
+          ('2026-12-02','global','{}','2026-12-02'),('2026-12-03','global','{}','2026-12-03'),
+          ('2026-12-04','global','{}','2026-12-04'),('2026-12-04','in','{}','2026-12-04');
+      `);
+      const env = { DB: d1.binding, TURNSTILE_SECRET: SECRET };
+      const listing = async (grant?: string) => {
+        prepare.mockClear();
+        const response = await briefRoute.request(
+          'http://test/dates',
+          { headers: grant ? { Authorization: `Bearer ${grant}` } : {} },
+          env
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as { dates: { date: string; regionCount: number }[] };
+        return { days: body.dates.map((entry) => [entry.date, entry.regionCount]), response };
+      };
+      const visible = [
+        ['2026-12-04', 2],
+        ['2026-12-03', 1],
+      ];
+      expect((await listing()).days).toEqual(visible);
+      expect(prepare.mock.calls[0]?.[0]).toMatch(/where .*date.* >= \?/i);
+      expect((await listing('invalid')).days).toEqual(visible);
+      const { grant } = await createHistoryGrant(SECRET);
+      const granted = await listing(grant);
+      expect(granted.days).toEqual([...visible, ['2026-12-02', 1]]);
+      expect(granted.response.headers.get('Cache-Control')).toBe('private, no-store');
+    } finally {
+      vi.useRealTimers();
+      d1.close();
+    }
   });
 });
