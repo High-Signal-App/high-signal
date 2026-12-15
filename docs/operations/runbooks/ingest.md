@@ -301,3 +301,69 @@ provides aggregate audit counts; it does not expose per-request reasons.
 - **Correct a reviewed signal.** Preserve its markdown and stored proof. Add a
   new correction that cites the original and follow the normal review workflow;
   do not delete history or replace the original row.
+
+### Incremental seven-day raw archive
+
+Simulate the last aging window on two completed local snapshots. This default
+mode uses an in-memory ledger and object store and makes zero remote requests.
+
+```sh
+node scripts/rolling-raw-archive.mjs --events-snapshot /private/events.sqlite --documents-snapshot /private/documents.sqlite
+```
+
+For actual capture, the operator must pass `--apply-archive`, a private SQLite
+`--ledger`, and a credential-free Wrangler JSON `--config` with explicit remote
+`DB` and private Standard `RAW_HISTORY` bindings. Set `--storage-budget-bytes`,
+`--monthly-class-a` and `--monthly-class-b` to this writer's remaining
+allocation after reserving space and operations for existing backups and every
+other account workload. The ledger pins the database and bucket, reserves the
+run's worst-case usage before cloud access and records actual consumption on
+success. Failed attempts keep their reservation pending reconciliation.
+
+Each feed can advance 8,192 new rows per pass in 128-row indexed pages. Two
+additional pages per feed revisit deferred records and repair backdated changes.
+The daily default is bounded at 16,896 rows examined, 132 segment PUTs, 132
+GETs and 16 MiB of compressed uploads. At one pass per day for 31 days this
+caps requests at 4,092 per class. A thirty-day source measurement saw 188,146
+rows age out, with 8,034 on the peak day. An unscheduled operator simulation
+can be run for a past day using `--as-of`. Select `--pages`, `--page-size` and
+`--max-packed-bytes` to lower the daily bounds. A UTC date permits one remote
+attempt, including an interrupted attempt. The allocation across all dates
+is capped at 200,000,000 compressed bytes for this operator ledger.
+
+A row stays deferred until every applicable publication, ingestion, creation
+and fetch timestamp is older than seven days. An unchanged revision needs no
+R2 operation. Each gzip segment contains the original rowid, every column and
+the linked source document's captured canonical URL. The ledger commits only
+after R2 readback verifies compressed SHA-256 and exact decoded bytes. For
+a consumer, `nextRetirementBatch(ledger)` verifies the local copy, skips
+superseded rows and exposes external document IDs and URLs without a second
+cloud read. Defer unresolved document IDs. Acknowledge a batch with
+`acknowledgeRetirementBatch` only after every row has been processed or
+durably deferred.
+
+The R2 capture driver is manually invoked. A separate
+retirement transaction must still compare all live source values, recheck
+the linked document URL, verify inbound references from outside the batch,
+and check the current publication/citation inventory. Review backlog and
+shared account allowances before scheduling deletion.
+
+
+For owner-local forward preparation, run
+`node scripts/rolling-raw-local-capture.mjs /private/path/installation.json`
+from the Mac scheduler. The private installation file identifies a single
+read-only-use D1 binding config (`readBindings`), a dedicated owner-only local
+directory (`privateRoot`), the exact installed Wrangler package metadata file
+and version (`wranglerPackage`, `pinnedWrangler`), and the inclusive Unix epoch
+at the end of the preceding archive (`fromEpoch`). The input binding contains
+only `DB`. The scheduled reader permits indexed SELECTs and raw table schema
+queries, records Cloudflare physical row metrics for each query, and stops
+before starting another query once the read budget is reached. The daily
+limits are 145 statements and 100,000 measured D1 rows with a 1,024-row
+reservation for the upcoming bounded query. Each UTC date gets one attempt.
+
+Verified gzip objects, the SQLite ledger and a `latest.json` receipt live on
+the owner's disk. The separate `owner-local-only:` identity prevents these
+receipts being consumed as verified remote objects. An operator can decompress
+a local segment to recover its original row values. Remote retirement requires
+its own durable R2 copy and publication checks.

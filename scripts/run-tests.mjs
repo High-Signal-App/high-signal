@@ -51,6 +51,7 @@ const tsxBin = resolve(ROOT, 'node_modules/.bin/tsx');
 const NODE_SUITES = [
   ['historical-record-runtime', 'scripts/historical-record-runtime.test.mjs'],
   ['historical-objects', 'scripts/historical-objects.test.mjs'],
+  ['rolling-raw-archive', 'scripts/rolling-raw-archive.test.mjs'],
   ['stock-explorer', 'scripts/stock-explorer.test.mjs'],
   ['community-research', 'scripts/research-community-brief.test.mjs'],
   ['public-discovery', 'scripts/public-discovery.test.mjs'],
