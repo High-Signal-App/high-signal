@@ -18,12 +18,14 @@ export async function planBriefRecovery(
   workflows: ScheduledWorkflow[],
   ensureCandidate: () => Promise<void>,
   readPublishedDay: () => Promise<string | null>,
-  checkPublishedCandidates: () => Promise<unknown>
+  checkPublishedCandidates: () => Promise<unknown>,
+  executedAt: Date = scheduledAt
 ): Promise<ScheduledWorkflow[]> {
   const time = scheduledAt.toISOString().slice(11, 16);
   if (!['04:00', '04:30', '05:00', '05:30'].includes(time)) return workflows;
 
   const regular = workflows.filter((workflow) => workflow.purpose !== 'validate');
+  if (istDay(executedAt) !== istDay(scheduledAt)) return regular;
   let missing: boolean | undefined;
   try {
     const receipt = await readPublishedDay();

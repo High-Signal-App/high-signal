@@ -10,8 +10,8 @@ if (!token) throw new Error('ADMIN_TOKEN is required');
 // The static edition and its backing candidate are immutable for the published day.
 // If its marker is temporarily unreadable, the bounded validation slots can still
 // recover a missing candidate and the reader keeps the previous asset.
-const { ready } = await dailyPublicationStatus();
-if (!ready) {
+const production = new URL(API).origin === 'https://api.highsignal.app';
+if (production && !(await dailyPublicationStatus()).ready) {
   console.log('[brief-precompute] The current static edition is already published');
   process.exit(0);
 }

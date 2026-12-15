@@ -68,9 +68,10 @@ export default {
     const workflows = planBriefRecovery(
       scheduledAt,
       due,
-      () => ensureBriefSnapshotForValidation(env),
+      () => ensureBriefSnapshotForValidation(env, scheduledAt),
       () => env.BRIEF_CACHE?.get('brief:verified-static-day:v1') ?? Promise.resolve(null),
-      () => precomputeUnpublishedBrief(env)
+      () => precomputeUnpublishedBrief(env, scheduledAt),
+      new Date()
     );
     ctx.waitUntil(
       workflows

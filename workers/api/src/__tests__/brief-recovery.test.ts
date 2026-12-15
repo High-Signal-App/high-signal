@@ -8,6 +8,21 @@ const slots = (day: string) =>
   Array.from({ length: 48 }, (_, i) => new Date(Date.parse(day + 'T00:00:00Z') + i * 1800000));
 
 describe('static daily Brief scheduling', () => {
+  it('skips a delayed validation after the IST day changes', async () => {
+    const at = new Date('2026-12-04T04:00:00Z');
+    const ensure = vi.fn(async () => {});
+    const planned = await planBriefRecovery(
+      at,
+      workflowsDueAt(at),
+      ensure,
+      published('2026-12-03'),
+      complete,
+      new Date('2026-12-04T19:00:00Z')
+    );
+    expect(planned.some((v) => v.purpose === 'validate')).toBe(false);
+    expect(ensure).not.toHaveBeenCalled();
+  });
+
   it('uses one qualified candidate check each weekday and leaves an already published edition untouched', async () => {
     const ensure = vi.fn(async () => {});
     const markers = vi.fn();
