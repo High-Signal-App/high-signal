@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { dueFeed } from './due-feed.ts';
 
 test('published coverage, citation and signal changes affect editorial parity', (context) => {
   const temp = mkdtempSync(join(tmpdir(), 'high-signal-edition-'));
@@ -68,4 +69,20 @@ test('published coverage, citation and signal changes affect editorial parity', 
     },
   ])
     assert.notEqual(signature(change).editorialSha256, baseline.editorialSha256);
+});
+
+test('replay follows per-feed refresh windows without masking missing acknowledgements', () => {
+  const feed = { feedKey: 'situations', feedUrl: 'https://api.mts.now/situations' };
+  const state = {
+    ...feed,
+    lastRetrievedAt: '2026-12-04T07:43:00Z',
+    dueAt: '2026-12-04T08:08:00Z',
+  };
+  const received = '2026-12-04T08:03:05Z';
+  assert.equal(dueFeed(feed, received, [state]), false);
+  assert.equal(dueFeed(feed, state.dueAt, [state]), true);
+  assert.equal(dueFeed(feed, received, [{ ...feed, lastRetrievedAt: null, dueAt: null }]), true);
+  assert.throws(() => dueFeed(feed, state.lastRetrievedAt, [state]), /watermark/);
+  assert.throws(() => dueFeed(feed, received, [{ ...state, feedUrl: 'unexpected' }]), /feed/);
+  assert.throws(() => dueFeed(feed, received, [{ ...state, dueAt: null }]), /watermark/);
 });

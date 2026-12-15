@@ -213,7 +213,7 @@ def source_report(args, baseline, cutoff):
         "public_attention_ids": len(expected),
         "missing_ids": missing_ids,
         "missing_source_urls": missing_urls,
-        "covered": bool(observations and not missing_ids and not missing_urls),
+        "covered": bool(observations and not missing_ids and not missing_urls and not missing_slots),
     }
 
 
@@ -269,7 +269,7 @@ def verification_report(projection, journal, cutoff, published):
         "completed_due_sources": len(resolved),
         "due_sources_without_completed_retry": len(pending),
         "published_due_sources_without_result": visible_pending,
-        "covered": (not due or bool(resolved)) and not visible_pending,
+        "covered": not pending,
     }
 
 
@@ -325,7 +325,8 @@ def checkpoint(args, seed, cutoff):
         if ref["seed"] != seed[1].name or parse_stamp(ref["cutoff"]) > cutoff:
             continue
         return slot, ref["last_slot"]
-    return seed[1], seed[2]
+    # Match project-shadow.py by starting after seed completion.
+    return seed[1], seed[0]
 
 
 def save_checkpoint(args, seed, cutoff, projection):
@@ -343,9 +344,11 @@ def save_checkpoint(args, seed, cutoff, projection):
     name = str(int(cutoff.timestamp()))
     output = store / (name + ".sqlite")
     tmp = store / (name + ".partial")
-    if not output.exists():
-        shutil.copyfile(projection, tmp)
-        tmp.replace(output)
+    # Invalidate the old receipt first. A crash must never pair metadata
+    # from a new replay with an earlier projection at the same cutoff.
+    output.with_suffix(".json").unlink(missing_ok=True)
+    shutil.copyfile(projection, tmp)
+    tmp.replace(output)
     persist(
         output.with_suffix(".json"),
         {"seed": seed[1].name, "last_slot": last, "cutoff": cutoff.isoformat()},
@@ -418,21 +421,34 @@ def replay(args, seed, cutoff, scratch, seq):
     return str(projection)
 
 
+def valid_receipt(ref, day):
+    entries = ref.get("entries", [])
+    return bool(
+        ref.get("run")
+        and len(entries) == len(FORMS)
+        and {(item["day"], item["region"]) for item in entries} == FORMS
+        and all(
+            item.get("editionDay") == day
+            and item.get("editorialSha256")
+            and item.get("coreSha256")
+            for item in entries
+        )
+    )
+
+
 def read_public_edition(args, base, day, result):
     receipts = base / "publisher.json"
-    if receipts.exists():
-        ref = json.loads(receipts.read_text())
-    else:
+    ref = json.loads(receipts.read_text()) if receipts.exists() else {}
+    if not valid_receipt(ref, day):
         job, entries = release_receipt(day)
         ref = {"run": job, "entries": entries}
-        if job:
-            persist(receipts, ref)
     result["publication_run"] = ref["run"]
     proof = {(i["day"], i["region"]): i for i in ref["entries"]}
     result["published_checksums"] = len(proof)
     snapshot = base / "reader-input.json"
     program = Path(__file__).with_name("shadow-edition.mjs")
-    if not snapshot.exists():
+    frozen = json.loads(snapshot.read_text()) if snapshot.exists() else {}
+    if frozen.get("editionDay") != day:
         temp = base / "capturing-reader-input.json"
         subprocess.run(
             [args.node, str(program), "capture", str(temp)],
@@ -441,16 +457,16 @@ def read_public_edition(args, base, day, result):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
+        frozen = json.loads(temp.read_text())
+        if frozen.get("editionDay") != day:
+            raise ValueError("Captured edition has a different date")
         temp.replace(snapshot)
-    frozen = json.loads(snapshot.read_text())
-    if frozen["editionDay"] != day:
-        raise ValueError("Captured edition has a different date")
     baseline = checksums(args, snapshot, day)
     if set(baseline) != FORMS:
         raise ValueError("Missing regional reader inputs")
-    official = set(proof) == FORMS and all(
-        x.get("editorialSha256") and x.get("coreSha256") for x in proof.values()
-    )
+    official = valid_receipt(ref, day)
+    if official:
+        persist(receipts, ref)
     result["original_unaffected_editorial_input_matches"] = bool(
         official
         and all(baseline[k]["coreSha256"] == v["coreSha256"] for k, v in proof.items())

@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { diggAdminRoute } from '../workers/api/src/routes/admin-digg';
 import { mtsAdminRoute } from '../workers/api/src/routes/admin-mts';
+import { dueFeed } from './attention-edition/due-feed';
 import { replayVerifications } from './attention-edition/replay-verifications';
 import { localAttentionBinding } from './local-attention-db';
 
@@ -14,6 +15,7 @@ type Observation = {
   retrievedAt: string;
   feed: {
     retrievedAt: string;
+    feedUrl: string;
     feedKind?: string;
     feedKey?: string;
     rawPayloadHash?: string;
@@ -67,11 +69,17 @@ async function applySlot(database: DatabaseSync, observations: Observation[], co
   database.exec('BEGIN IMMEDIATE');
   try {
     for (const provider of ['digg', 'mts'] as const) {
-      const rows = observations.filter((row) => row.provider === provider);
-      if (!rows.length) continue;
+      const captured = observations.filter((row) => row.provider === provider);
+      if (!captured.length) continue;
       const route = provider === 'digg' ? diggAdminRoute : mtsAdminRoute;
-      const received = Math.max(...rows.map((row) => Date.parse(row.retrievedAt)));
+      const received = Math.max(...captured.map((row) => Date.parse(row.retrievedAt)));
       Date.now = () => received;
+      const status = await route.request('/status', {}, { DB: db });
+      if (!status.ok) throw new Error(`Local ${provider} status failed (${status.status})`);
+      const state = await status.json();
+      const feeds = provider === 'digg' ? state.feeds : [state];
+      const rows = captured.filter((row) => dueFeed(row.feed, row.retrievedAt, feeds));
+      if (!rows.length) continue;
       const body =
         provider === 'digg' ? { feeds: rows.map((row) => row.feed) } : { feed: rows[0].feed };
       const response = await route.request(

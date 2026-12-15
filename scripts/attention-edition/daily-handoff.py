@@ -151,9 +151,13 @@ def prepare(before, after, start, end):
     outbox = []
     if exists(after, "local_attention_outbox"):
         for row in after.execute(
-            "SELECT path,body,digest FROM local_attention_outbox WHERE seq>? AND slot>=? AND slot<? ORDER BY seq",
-            (baseline_sequence(before, "local_attention_outbox"), start, end),
+            "SELECT slot,path,body,digest FROM local_attention_outbox WHERE seq>? ORDER BY seq",
+            (baseline_sequence(before, "local_attention_outbox"),),
         ):
+            # A late verification can acknowledge yesterday's observation.
+            # Checkpoint sequence, not observation day, determines delivery.
+            if row["slot"] >= end:
+                raise ValueError("Verification outbox exceeds the checkpoint window")
             if (
                 row["path"] not in ("/events", "/sync")
                 or hashlib.sha256((row["path"] + row["body"]).encode()).hexdigest()
