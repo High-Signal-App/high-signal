@@ -4,6 +4,7 @@ import { and, desc, eq, gte, inArray, like, lt, or, type SQL, sql } from 'drizzl
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { briefDiscussionUrl, canonicalSourceUrl, istDay, istDayRange } from '@high-signal/shared';
 import { db, type DB, schema } from '../db';
+import { BriefArchiveUnavailable } from '../lib/brief-history-archive';
 import { encodeKeysetCursor, decodeKeysetCursor, type KeysetCursor } from '../lib/cursor';
 import {
   sourceKeyPagePlan,
@@ -11,6 +12,11 @@ import {
   type SourceEventPageRow,
 } from '../lib/source-event-page';
 import { eventsRollupIsReady } from '../lib/events-rollup';
+import {
+  readHistoricalRecord,
+  type HistoricalRecordBindings,
+  type RecordProofRow,
+} from '../lib/historical-record';
 import { newsListInput } from '../lib/news-input';
 import { enrichPublishedSignals, partitionPublishable } from '../lib/signal-quality';
 import sourceCatalog from '../lib/source-catalog.json';
@@ -22,7 +28,7 @@ import {
   type ServerTimingEntry,
 } from '../lib/server-timing';
 
-type Env = { DB: D1Database; BRIEF_CACHE?: KVNamespace };
+type Env = HistoricalRecordBindings & { DB: D1Database; BRIEF_CACHE?: KVNamespace };
 
 export const dataRoute = new Hono<{ Bindings: Env }>();
 
@@ -111,7 +117,7 @@ async function loadMaterialEvidenceInputReceipt(
  * one definition is what makes the rollup-backed answer provably the same
  * answer as the live aggregate rather than a re-derivation of it.
  */
-function sourceMatch(id: string, column: SQLiteColumn = schema.events.source) {
+function sourceMatch(id: string, column: SQLiteColumn | SQL = schema.events.source) {
   if (id === 'china-news') {
     return or(like(column, 'china-news:%'), like(column, 'news:china-news-%'));
   }
@@ -120,11 +126,35 @@ function sourceMatch(id: string, column: SQLiteColumn = schema.events.source) {
   }
   const aliases = SOURCE_QUERY_ALIASES[id] ?? [id];
   const conditions = aliases.flatMap((alias) => [
-    eq(column, alias),
+    sql`${column} = ${alias}`,
     like(column, `${alias}:%`),
     sql`${column} GLOB ${`${alias}_*`}`,
   ]);
   return or(...conditions);
+}
+
+/**
+ * GDELT history can sit months behind the newest unrelated event. Find its
+ * current maximum with index seeks before walking the publication index. Both
+ * lookups share one SQLite snapshot, including new sources and future dates.
+ * All spellings matched by this family start with ASCII G or g. Stop after
+ * 257 distinct-name steps and use the global maximum if the budget fills.
+ */
+function gdeltPublicationCeiling() {
+  const matchesName = sourceMatch('gdelt', sql`names.source`);
+  return sql<number>`(
+    WITH RECURSIVE initials(lo, hi) AS (VALUES ('G', 'H'), ('g', 'h')),
+    names(source, hi) AS (
+      SELECT (SELECT min(source) FROM events WHERE source >= lo AND source < hi), hi FROM initials
+      UNION ALL
+      SELECT (SELECT min(e.source) FROM events e WHERE e.source > names.source AND e.source < names.hi), hi
+      FROM names WHERE source IS NOT NULL LIMIT 257
+    )
+    SELECT CASE WHEN count(*) = 257 THEN (SELECT max(published_at) FROM events)
+      ELSE max(CASE WHEN ${matchesName}
+        THEN (SELECT max(e.published_at) FROM events e WHERE e.source = names.source) END)
+    END FROM names
+  )`;
 }
 
 function dayRange(date: string | undefined) {
@@ -512,7 +542,12 @@ dataRoute.get('/daily', async (c) => {
   const slugs = new Map(signals.map((signal) => [signal.id, signal.slug]));
   const evidenceEvents = dailyEvidenceEvents(evidenceRows, slugs);
   const isToday = date === istDay();
-  const archivedBrief = isToday ? null : await tryGetPrecomputedSnapshot(database, date, 'global');
+  const archivedBrief = isToday
+    ? null
+    : await tryGetPrecomputedSnapshot(database, date, 'global').catch((error: unknown) => {
+        if (error instanceof BriefArchiveUnavailable) return null;
+        throw error;
+      });
   const attention = isToday
     ? await buildDiggAttention(database)
     : {
@@ -940,6 +975,20 @@ dataRoute.get('/sources/:id', async (c) => {
   });
 
   const cursorFilter = cursor ? keysetAfter(cursor) : undefined;
+  // Only a stale, unfiltered GDELT scan pays for the ceiling lookup. The
+  // rollup selects the plan; it never bounds which live events can be read.
+  const staleGdeltScan =
+    id === 'gdelt' &&
+    !SOURCE_QUERY_ALIASES[id] &&
+    total > SEEK_PLAN_MAX_ROWS &&
+    offset <= 500 &&
+    candidates === null &&
+    !range &&
+    !sourceFilter &&
+    !cursor &&
+    futureCount === 0 &&
+    latestObservedAt > 0 &&
+    latestObservedAt < Math.floor(Date.now() / 1000) - 7 * 86400;
   // One extra row decides `hasMore` exactly, instead of inferring it from a
   // `total` the rollup may have computed up to 30 minutes ago.
   const rows = await stage<SourceEventPageRow[]>('event_page', async () =>
@@ -959,7 +1008,15 @@ dataRoute.get('/sources/:id', async (c) => {
             publishedAt: schema.events.publishedAt,
           })
           .from(schema.events)
-          .where(cursorFilter ? and(access, cursorFilter) : access)
+          .where(
+            and(
+              access,
+              cursorFilter,
+              staleGdeltScan
+                ? sql`${schema.events.publishedAt} <= ${gdeltPublicationCeiling()}`
+                : undefined
+            )
+          )
           // `id` is the unique tiebreaker. Without it a `LIMIT` over `published_at`
           // alone is not a well-defined window and pages overlap inside tie blocks.
           .orderBy(desc(schema.events.publishedAt), desc(schema.events.id))
@@ -1195,24 +1252,7 @@ function mismatchedWeatherReceipt(row: {
 dataRoute.get('/records/:id', async (c) => {
   const id = c.req.param('id');
   const database = db(c.env.DB);
-  let row:
-    | {
-        id: string;
-        source: string;
-        url: string;
-        title: string | null;
-        content: string | null;
-        entity: string | null;
-        entityName: string | null;
-        publishedAt: Date;
-        ingestedAt: Date;
-        retainedText: string | null;
-        documentFetchedAt: Date | null;
-        documentHash: string | null;
-        discussionUrl: unknown;
-        canonicalUrl: string | null;
-      }
-    | undefined;
+  let row: RecordProofRow | undefined;
   try {
     [row] = await database
       .select({
@@ -1240,11 +1280,20 @@ dataRoute.get('/records/:id', async (c) => {
       )
       .where(eq(schema.events.id, id))
       .limit(1);
+    if (!row) row = await readHistoricalRecord(c.env, id);
   } catch {
     return c.json({ id, available: false }, 200, { 'Cache-Control': 'private, no-store' });
   }
-  if (!row) return c.json({ error: 'not_found', id }, 404);
-
+  const cacheControl =
+    c.env.HISTORICAL_RECORD_GENERATION && c.env.HISTORICAL_RECORD_OBJECTS
+      ? 'private, no-store'
+      : 'public, max-age=60, s-maxage=300';
+  if (!row)
+    return c.json(
+      { error: 'not_found', id },
+      404,
+      cacheControl === 'private, no-store' ? { 'Cache-Control': cacheControl } : {}
+    );
   const sharedWeatherMismatch = mismatchedWeatherReceipt(row);
   const retainedText = sharedWeatherMismatch ? null : row.retainedText;
   const canonicalUrl = sharedWeatherMismatch ? null : row.canonicalUrl;
@@ -1274,7 +1323,7 @@ dataRoute.get('/records/:id', async (c) => {
       available: true,
     },
     200,
-    { 'Cache-Control': 'public, max-age=60, s-maxage=300' }
+    { 'Cache-Control': cacheControl }
   );
 });
 

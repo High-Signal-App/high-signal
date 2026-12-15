@@ -2,7 +2,11 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { app, type Env } from './app';
 import { db } from './db';
 import { handleHighSignalMcpCardRequest, handleHighSignalMcpRequest } from './mcp';
-import { handlePublicApiCache, isPublicCacheRequest } from './public-cache';
+import {
+  handlePublicApiCache,
+  isPublicCacheRequest,
+  publicApiCrawlerResponse,
+} from './public-cache';
 import { refreshEventsSourceRollup } from './lib/events-rollup';
 import { dispatchDueWorkflows } from './lib/workflow-scheduler';
 import { precomputeUnpublishedBrief } from './routes/brief';
@@ -19,6 +23,15 @@ async function handleApiRequest(request: Request, env: Env, ctx: ExecutionContex
     }
     if (pathname === '/mcp') {
       response = await handleHighSignalMcpRequest(request, env, ctx);
+      return response;
+    }
+    // A revoked record grant must not be bypassed by a pre-cutover edge cache entry.
+    if (
+      env?.HISTORICAL_RECORD_OBJECTS &&
+      env.HISTORICAL_RECORD_GENERATION &&
+      /^\/data\/records\/[^/]+\/?$/.test(pathname)
+    ) {
+      response = await app.fetch(request, env, ctx);
       return response;
     }
     const cache =
@@ -44,6 +57,8 @@ export class PublicApi extends WorkerEntrypoint<Env> {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const crawlerResponse = publicApiCrawlerResponse(request);
+    if (crawlerResponse) return crawlerResponse;
     if (isPublicCacheRequest(request) && ctx?.exports?.PublicApi) {
       return ctx.exports.PublicApi.fetch(request);
     }

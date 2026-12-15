@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -69,3 +78,52 @@ for (const fixture of [
     assert.equal(existsSync(output), false);
   });
 }
+
+test('the Brief sitemap lists only the indexable global edition', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'brief-sitemap-'));
+  t.after(() => {
+    for (const file of readdirSync(root, { recursive: true, withFileTypes: true }).reverse()) {
+      const path = join(file.parentPath, file.name);
+      if (file.isDirectory()) rmdirSync(path);
+      else unlinkSync(path);
+    }
+    rmdirSync(root);
+  });
+  const output = join(root, 'public');
+  const source = join(root, 'input.json');
+  for (const folder of [
+    'today',
+    'yesterday',
+    '_astro',
+    'footer-art',
+    'reader-artifacts/brief/today',
+  ]) {
+    mkdirSync(join(root, folder), { recursive: true });
+  }
+  for (const asset of [
+    'favicon.svg',
+    'apple-touch-icon.png',
+    'reader-artifacts/brief/today/global.md',
+  ]) {
+    writeFileSync(join(root, asset), '');
+  }
+  const entries = [];
+  for (const day of ['today', 'yesterday']) {
+    const editionDate = day === 'today' ? '2026-10-24' : '2026-10-23';
+    for (const region of ['global', ...'abcdefghi']) {
+      entries.push({ day, brief: { region, editionDate } });
+      const file = day === 'today' && region === 'global' ? 'index.html' : `${day}/${region}.html`;
+      writeFileSync(
+        join(root, file),
+        `<main data-edition-date="${editionDate}" data-region="${region}"></main>`
+      );
+    }
+  }
+  writeFileSync(source, JSON.stringify({ editionDay: '2026-10-24', entries }));
+  const result = spawnSync(process.execPath, [script, root, output, source], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const sitemap = readFileSync(join(output, 'daily/sitemap.xml'), 'utf8');
+  assert.deepEqual(sitemap.match(/<loc>.*?<\/loc>/g), ['<loc>https://highsignal.app/daily/</loc>']);
+  assert.ok(sitemap.includes('<lastmod>2026-10-24</lastmod>'));
+  assert.ok(existsSync(join(output, 'daily/yesterday/global.html')));
+});

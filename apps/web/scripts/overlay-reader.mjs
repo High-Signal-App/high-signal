@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
 const dist = resolve(webRoot, '../reader/dist');
 const target = resolve(webRoot, '.open-next/assets');
+const recordShell = readFileSync(resolve(dist, 'reader-artifacts/record-shell.reader'), 'utf8');
 const manifest = JSON.parse(readFileSync(resolve(dist, 'reader-manifest.json'), 'utf8'));
 if (manifest.schema !== 1 || manifest.profiles < 1)
   throw new Error('The reader build must contain completed profiles');
@@ -20,6 +21,6 @@ writeFileSync(
     profiles: manifest.profiles,
     indexableProfiles: manifest.indexableProfiles,
     assets: manifest.assets,
-  })};\n`
+  })};\nexport const RECORD_HTML_SHELL = ${JSON.stringify(recordShell)};\n`
 );
 console.log(`Packaged ${manifest.profiles} reader profiles; no public brief root asset.`);

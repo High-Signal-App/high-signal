@@ -61,6 +61,17 @@ for (const path of [
   cpSync(resolve(build, path), resolve(daily, path), { recursive: true });
 }
 cpSync(resolve(build, 'reader-artifacts/brief/today/global.md'), resolve(daily, 'index.md'));
+writeFileSync(
+  resolve(daily, 'sitemap.xml'),
+  [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    // ReaderLayout marks every regional and previous edition noindex.
+    `  <url><loc>https://highsignal.app/daily/</loc><lastmod>${input.editionDay}</lastmod></url>`,
+    '</urlset>',
+    '',
+  ].join('\n')
+);
 writeFileSync(resolve(daily, 'published.json'), JSON.stringify({ editionDate: input.editionDay }));
 writeFileSync(
   resolve(output, '404.html'),

@@ -120,8 +120,6 @@ export const sourceDocuments = sqliteTable(
   },
   (t) => [
     uniqueIndex('source_documents_document_key_idx').on(t.documentKey),
-    index('source_documents_raw_hash_idx').on(t.rawHash),
-    index('source_documents_source_idx').on(t.source),
     index('source_documents_url_idx').on(t.canonicalUrl),
     index('source_documents_fetched_idx').on(t.fetchedAt),
     index('source_documents_raw_text_event_idx')
@@ -744,6 +742,12 @@ export const dailyBriefSnapshots = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.date, t.region] })]
 );
+
+// Immutable day packs are populated only after a compatible reader is deployed.
+export const briefHistoryDays = sqliteTable('brief_history_days', {
+  digest: text('digest').primaryKey().notNull(),
+  gzipBase64: text('gzip_base64').notNull(),
+});
 
 // ─── Signal hit-rate cache (migration 0013) ───────────────────────────────
 // Precomputed hit-rate per signal type/family, refreshed hourly.

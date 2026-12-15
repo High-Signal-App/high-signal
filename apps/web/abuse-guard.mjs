@@ -1,3 +1,6 @@
+import { classifyTraffic } from '../../packages/shared/src/traffic.ts';
+import { robotsText } from './src/lib/robots-policy.ts';
+
 const BLOCKED_CLIENT_IPS = new Set([
   // Sustained scanner: ~166k random historical/page requests per day since 2026-07-03.
   '93.123.109.102',
@@ -6,6 +9,61 @@ const BLOCKED_CLIENT_IPS = new Set([
 const REQUEST_LIMIT = 120;
 const WINDOW_MS = 60_000;
 const MAX_CLIENTS = 4096;
+
+// Provider categories also include operational monitors and subscribed feed readers.
+const CRAWLER_AGENT =
+  /bingpreview|meta-externalagent|google-extended|google-inspectiontool|googleother|google-cloudvertexbot|lightpanda|anthropic-ai|claude-user|perplexity-user/i;
+
+function crawlerResponse(request, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  if (url.pathname === '/robots.txt') {
+    return new Response(request.method === 'HEAD' ? null : robotsText, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      },
+    });
+  }
+  const category = request.cf?.verifiedBotCategory;
+  if (!category) {
+    const traffic = classifyTraffic(request);
+    if (
+      traffic !== 'verified_bot' &&
+      traffic !== 'declared_bot' &&
+      !CRAWLER_AGENT.test(request.headers.get('user-agent') ?? '')
+    )
+      return null;
+  }
+  // The apex static mount handles /daily before this Worker. Fail closed if that route is absent.
+  if (
+    url.hostname === 'www.highsignal.app' &&
+    (url.pathname === '/daily' || url.pathname.startsWith('/daily/'))
+  ) {
+    url.hostname = 'highsignal.app';
+    return Response.redirect(url, 308);
+  }
+  if (category === 'Feed Fetcher' && /^\/(?:signals|entities\/[^/]+)\/rss\/?$/.test(url.pathname))
+    return null;
+  if (category === 'Monitoring & Analytics' && url.pathname === '/api/reader-build') return null;
+  if (
+    /^\/(?:admin|review|api\/admin)(?:\/|$)/.test(url.pathname) &&
+    request.headers.has('cf-access-jwt-assertion')
+  )
+    return null;
+
+  const headers = {
+    'Cache-Control': 'private, no-store',
+    'x-high-signal-guard': 'static-only-crawler',
+  };
+  if (url.pathname === '/' || url.pathname === '/brief' || url.pathname === '/brief/') {
+    const destination = new URL('https://highsignal.app/daily/');
+    for (const key of ['day', 'region', 'news_page']) {
+      if (url.searchParams.has(key)) destination.searchParams.set(key, url.searchParams.get(key));
+    }
+    return new Response(null, { status: 307, headers: { ...headers, Location: destination.href } });
+  }
+  return new Response(null, { status: 403, headers });
+}
 
 // Best-effort burst protection before OpenNext. Counters contain no request
 // bodies or I/O handles and are bounded per isolate; this is not an account
@@ -31,6 +89,9 @@ export function createPublicRequestGuard(now = Date.now) {
       url.protocol = 'https:';
       return Response.redirect(url, 308);
     }
+
+    const crawler = crawlerResponse(request, url);
+    if (crawler) return crawler;
 
     // Operator APIs, mutations and static files keep their own contracts.
     if (

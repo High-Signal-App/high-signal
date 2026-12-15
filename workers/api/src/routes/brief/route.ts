@@ -14,7 +14,7 @@
  */
 
 import { Hono, type Context } from 'hono';
-import { desc, sql } from 'drizzle-orm';
+import { desc, gte, sql } from 'drizzle-orm';
 import {
   buildBriefEditionReceipt,
   categoryStatesForSnapshot,
@@ -32,6 +32,7 @@ import {
   type Region,
 } from '@high-signal/shared';
 import { db, schema } from '../../db';
+import { briefArchivePointer, BriefArchiveUnavailable } from '../../lib/brief-history-archive';
 import { refreshBriefSnapshotEvidence } from '../../lib/signal-quality';
 import { safe, safeCategory, withBriefNews } from './compose';
 import {
@@ -157,9 +158,16 @@ async function handleDailyBriefRequest(c: Context<{ Bindings: Env }>) {
     setServerTiming(c, timings, diagnostics);
     return c.json(shared.hit, 200);
   }
-  const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
-  await shared.store(response);
-  return response;
+  try {
+    const response = await serveDailyBrief(c, request, editionDate, timings, diagnostics);
+    await shared.store(response);
+    return response;
+  } catch (error) {
+    if (!(error instanceof BriefArchiveUnavailable)) throw error;
+    return c.json({ error: 'brief_archive_unavailable' }, 503, {
+      'Cache-Control': 'private, no-store',
+    });
+  }
 }
 
 async function serveDailyBrief(
@@ -636,6 +644,7 @@ briefRoute.get('/dates', async (c) => {
       c.env.TURNSTILE_SECRET
     );
     if (historyGranted) c.header('Cache-Control', 'private, no-store');
+    const now = new Date();
     const rows = await database
       .select({
         date: schema.dailyBriefSnapshots.date,
@@ -646,6 +655,7 @@ briefRoute.get('/dates', async (c) => {
         >`max(case when ${schema.dailyBriefSnapshots.region} = 'global' then ${schema.dailyBriefSnapshots.briefJson} end)`,
       })
       .from(schema.dailyBriefSnapshots)
+      .where(historyGranted ? undefined : gte(schema.dailyBriefSnapshots.date, istDay(now, -1)))
       // d1-scan: reviewed-unbounded issue=#145 reason=one row per day-region with a 500-date response ceiling
       .groupBy(schema.dailyBriefSnapshots.date)
       .orderBy(desc(schema.dailyBriefSnapshots.date))
@@ -653,12 +663,19 @@ briefRoute.get('/dates', async (c) => {
 
     return c.json({
       dates: rows
-        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date))
+        .filter((row) => historyGranted || !isProtectedHistoryDay(row.date, now))
         .map((r) => {
           let discovery = { publicItemCount: 0, citedItemCount: 0 };
           if (r.globalBriefJson) {
             try {
-              discovery = summarizeBriefDiscovery(JSON.parse(r.globalBriefJson) as BriefSnapshot);
+              const parsed = JSON.parse(r.globalBriefJson);
+              const pointer = briefArchivePointer(parsed, r.date, 'global');
+              discovery = pointer
+                ? {
+                    publicItemCount: pointer.publicItemCount,
+                    citedItemCount: pointer.citedItemCount,
+                  }
+                : summarizeBriefDiscovery(parsed as BriefSnapshot);
             } catch {
               // A malformed snapshot is not safe to advertise for discovery.
             }
