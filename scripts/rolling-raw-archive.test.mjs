@@ -288,6 +288,25 @@ test('owner-local capture preserves the disjoint clock boundary and uses no remo
       ledger.prepare('SELECT count(*) n FROM local_staged WHERE object_key=?').get(file).n,
       2
     );
+    ledger
+      .prepare('INSERT INTO archive_outbox(object_key,packed) VALUES (?,?)')
+      .run(file, readFileSync(join(dir, file)));
+    ledger.exec('UPDATE local_days SET reserved=100000000');
+    const full = tomorrow + 86400000;
+    await assert.rejects(
+      captureLocal({
+        ...opts,
+        db: null,
+        now: full,
+        day: new Date(full).toISOString().slice(0, 10),
+      }),
+      /allowance exhausted/
+    );
+    assert.equal(ledger.prepare('SELECT count(*) n FROM archive_outbox').get().n, 0);
+    assert.equal(
+      ledger.prepare('SELECT count(*) n FROM local_staged WHERE object_key=?').get(file).n,
+      3
+    );
     const meter = meteredReadOnly(db, { reads: 0, statements: 0 });
     assert.throws(() => meter.prepare('DELETE FROM events'), /read queries/);
   } finally {

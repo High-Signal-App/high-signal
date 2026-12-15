@@ -133,6 +133,12 @@ export function meteredReadOnly(db, meters) {
   };
 }
 
+function stageVerifiedPages(ledger) {
+  ledger.exec(
+    'CREATE TABLE IF NOT EXISTS local_staged(sequence INTEGER PRIMARY KEY,object_key TEXT NOT NULL); INSERT INTO local_staged SELECT sequence,object_key FROM archive_outbox; DELETE FROM archive_outbox'
+  );
+}
+
 function completedDay(ledger, day) {
   const row = ledger.prepare('SELECT status FROM local_days WHERE day=?').get(day);
   if (!row) return false;
@@ -171,13 +177,18 @@ export async function captureLocal({
     }
     const used = ledger.prepare('SELECT coalesce(sum(reserved),0) n FROM local_days').get().n;
     allocation = Math.min(DAILY_PACKED, MAX_STORAGE - used);
-    if (allocation <= 0) throw new Error('Local lifetime archive allowance exhausted');
+    // Recovery moves only existing, verified pages and must survive a full disk allowance.
+    stageVerifiedPages(ledger);
+    if (allocation <= 0) {
+      ledger.exec('COMMIT');
+      throw new Error('Local lifetime archive allowance exhausted');
+    }
     ledger
       .prepare('INSERT INTO local_days(day,reserved,status) VALUES(?,?,?)')
       .run(day, allocation, 'reserved');
     ledger.exec('COMMIT');
   } catch (e) {
-    ledger.exec('ROLLBACK');
+    if (ledger.isTransaction) ledger.exec('ROLLBACK');
     throw e;
   }
   const meters = { reads: 0, statements: 0 };
@@ -197,9 +208,7 @@ export async function captureLocal({
     // remote retirement path. Keep complete originals in owner-local objects.
     ledger.exec('BEGIN IMMEDIATE');
     try {
-      ledger.exec(
-        'CREATE TABLE IF NOT EXISTS local_staged(sequence INTEGER PRIMARY KEY,object_key TEXT NOT NULL); INSERT INTO local_staged SELECT sequence,object_key FROM archive_outbox; DELETE FROM archive_outbox'
-      );
+      stageVerifiedPages(ledger);
       ledger
         .prepare('UPDATE local_days SET reserved=?,status=?,reads=?,queries=? WHERE day=?')
         .run(r.packedBytes, 'complete', meters.reads, meters.statements, day);
