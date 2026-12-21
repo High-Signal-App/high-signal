@@ -1,28 +1,28 @@
 {
-  "generatedAt": "2026-12-20T14:56:33.502946+00:00",
+  "generatedAt": "2026-12-21T18:19:55.563377+00:00",
   "backtestDays": 14,
   "labels": {
     "breakout": {
-      "n": 12,
+      "n": 11,
       "hits": 0,
       "rate": 0.0,
       "lift": 0.0
     },
     "divergence": {
-      "n": 41,
+      "n": 40,
       "hits": 2,
-      "rate": 0.0488,
-      "lift": 2.392
+      "rate": 0.05,
+      "lift": 2.326
     }
   },
   "unlabeled": {
-    "n": 45,
+    "n": 42,
     "hits": 0,
     "rate": 0.0
   },
   "baseline": {
-    "n": 98,
+    "n": 93,
     "hits": 2,
-    "rate": 0.0204
+    "rate": 0.0215
   }
 }
