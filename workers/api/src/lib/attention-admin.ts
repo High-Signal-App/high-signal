@@ -243,12 +243,15 @@ export async function retainedEvidenceCandidates(
   if (tokens.length === 0) return [];
   const exclusions = excludedSourcePatterns.map(() => 'e.source NOT LIKE ?').join(' AND ');
   const retainedText = "coalesce(nullif(s.raw_text,''),e.content)";
+  // Retries can be months old. Keep the three-day lead-in for fresh items,
+  // but never scan more than four days of events per verification request.
   const rows = await d1
     .prepare(
       `SELECT e.source_url, e.title, ${retainedText} AS content, e.published_at, e.source,
          s.source AS document_source, s.parsed_fields FROM events e
        LEFT JOIN source_documents s ON s.id=e.source_document_id
-       WHERE e.published_at >= ? AND e.published_at <= unixepoch() AND length(${retainedText}) >= 500
+       WHERE e.published_at >= max(?, unixepoch() - 4 * 86400)
+         AND e.published_at <= unixepoch() AND length(${retainedText}) >= 500
          ${exclusions ? `AND ${exclusions}` : ''}
          AND (${tokens.map(() => 'lower(e.title) LIKE ?').join(' OR ')})
        ORDER BY (${tokens.map(() => 'CASE WHEN lower(e.title) LIKE ? THEN 1 ELSE 0 END').join(' + ')}) DESC,
