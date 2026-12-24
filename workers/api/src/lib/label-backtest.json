@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T16:04:51.030461+00:00",
+  "generatedAt": "2026-12-24T15:59:18.513153+00:00",
   "backtestDays": 14,
   "labels": {
     "breakout": {
@@ -9,20 +9,20 @@
       "lift": 0.0
     },
     "divergence": {
-      "n": 31,
+      "n": 28,
       "hits": 1,
-      "rate": 0.0323,
-      "lift": 1.404
+      "rate": 0.0357,
+      "lift": 1.519
     }
   },
   "unlabeled": {
-    "n": 44,
+    "n": 45,
     "hits": 1,
-    "rate": 0.0227
+    "rate": 0.0222
   },
   "baseline": {
-    "n": 87,
+    "n": 85,
     "hits": 2,
-    "rate": 0.023
+    "rate": 0.0235
   }
 }
