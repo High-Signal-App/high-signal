@@ -67,3 +67,33 @@ describe('retained evidence ranking against SQLite', () => {
     }
   });
 });
+
+it('bounds old verification retries to a recent indexed window with one query', async () => {
+  const database = new DatabaseSync(':memory:');
+  try {
+    database.exec(`
+      CREATE TABLE events (id TEXT PRIMARY KEY,source_url TEXT, title TEXT, content TEXT,
+        published_at INTEGER, source TEXT, source_document_id TEXT);
+      CREATE INDEX events_published_id_idx ON events(published_at, id);
+      CREATE TABLE source_documents (id TEXT PRIMARY KEY,raw_text TEXT,
+        raw_text_event_id TEXT,source TEXT,parsed_fields TEXT);
+      INSERT INTO events (source_url,title,content,published_at,source) VALUES
+        ('old','Intel Foundry',hex(zeroblob(300)),unixepoch()-30*86400,'news'),
+        ('current','Intel Foundry',hex(zeroblob(300)),unixepoch()-3600,'news');
+    `);
+    const queries: string[] = [];
+    const db = binding(database);
+    const prepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => {
+      queries.push(sql);
+      return prepare(sql);
+    };
+    const rows = await retainedEvidenceCandidates(db, 'Intel Foundry', 1, ['digg%']);
+    expect(rows.map((row) => row.url)).toEqual(['current']);
+    expect(queries).toHaveLength(1);
+    const plan = database.prepare('EXPLAIN QUERY PLAN ' + queries[0]).all();
+    expect(JSON.stringify(plan)).toContain('events_published_id_idx');
+  } finally {
+    database.close();
+  }
+});
