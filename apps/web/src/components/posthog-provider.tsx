@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
+import { observeLocalSignalDetail } from '@/lib/local-signal-detail';
 
 function scheduleAfterFirstPaint(task: () => void) {
   if (typeof window.requestIdleCallback === 'function') {
@@ -15,6 +16,10 @@ function scheduleAfterFirstPaint(task: () => void) {
 
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'development') return observeLocalSignalDetail(pathname);
+  }, [pathname]);
 
   useEffect(() => {
     let disposed = false;
