@@ -170,7 +170,10 @@ export default async function SignalDetail({ params }: { params: Promise<{ slug:
   const bodyMarkdown = markdownWithoutFirstHeading(signal.bodyMd);
 
   return (
-    <SignalArticle eligible={!sample && !!publishedDay && !isProtectedHistoryDay(publishedDay)}>
+    <SignalArticle
+      key={slug}
+      eligible={!sample && !!publishedDay && !isProtectedHistoryDay(publishedDay)}
+    >
       {verdict.eligible && (
         <SignalArticleJsonLd
           headline={headline}

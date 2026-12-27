@@ -78,7 +78,10 @@ new Function('require', 'exports', outputText)((name) => {
 }, component);
 
 async function render(slug) {
-  return renderToStaticMarkup(await component.default({ params: Promise.resolve({ slug }) }));
+  const result = await component.default({ params: Promise.resolve({ slug }) });
+  // App Router segment keys can omit dynamic parameter values. Each signal must remount.
+  if (slug !== 'locked') assert.equal(result.key, slug);
+  return renderToStaticMarkup(result);
 }
 const pageHtml = await render('illustration');
 const gateHtml = await render('locked');
