@@ -48,7 +48,7 @@
     "apps/web/src/app/data/[source]/page.tsx": "9c8fdc446ea9060e37c22cc2c103bcd0fc0f0b6a74e75e3058b859744ead79e1",
     "apps/web/src/app/brief/[date]/page.tsx": "d11de9f092099bdcc302545302dbf2b7a0b8ed16d620eb0d890ab77a7ab1570c",
     "apps/web/src/app/signals/types/[type]/page.tsx": "21d1df7d25c91dcf1c37baec0aeab167f032f89c64529a3b1f7440c7e772b006",
-    "apps/web/src/app/signals/[slug]/page.tsx": "305ad190a2102c82f9c959520b646973394b6682a7be71901aed7671c9fede7a",
+    "apps/web/src/app/signals/[slug]/page.tsx": "98c3df1d42da89e828478b51a9724fb8ad69e2f451ba415ab4a18b115c67c800",
     "apps/web/src/app/entities/[id]/[period]/page.tsx": "41bc4190e936a915b5bd29adee30fd5badb4cae07416355bfff92e9d2d5595c0",
     "apps/web/src/app/markets/[ticker]/page.tsx": "140d1759bd86fd2dac92603f7074458aa7f2e873f1f0238d6407a7576bf38668",
     "apps/web/src/app/entities/[id]/page.tsx": "19490dd1184593c1bb530e1ae5f17b80abb93d5b4a7171160f348c199b33d2d6",

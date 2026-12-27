@@ -226,6 +226,20 @@ def test_extraction_excludes_navigation_and_preserves_paraphrased_article() -> N
     assert news.article_text_is_aligned(article, "IBM CEO backs on-prem models")
 
 
+def test_short_article_rescue_keeps_paragraphs_and_drops_tiny_shells() -> None:
+    first = "IBM is bringing smaller language models to customer hardware this quarter."
+    second = "The company says the new systems can work without a network connection."
+    title = "IBM CEO backs on-prem models"
+    html = (
+        "<html><body><nav>Other news</nav>"
+        f"<article><p>{first}</p><p>{second}</p></article>"
+        "<aside>Related stories</aside></body></html>"
+    )
+    assert news._extract_article_text(html, title) == f"{first}\n\n{second}"
+    assert news._extract_article_text("<p>IBM announces its new model.</p>", title) == ""
+    assert news._extract_article_text(html, "Nvidia CEO unveils new products") == ""
+
+
 def test_mismatched_scrape_falls_back_to_aligned_feed_body(monkeypatch) -> None:
     title = "IBM CEO backs open weight models on customer hardware"
     feed_body = (
