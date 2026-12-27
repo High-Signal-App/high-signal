@@ -36,7 +36,13 @@ const api = {
   signal: async (slug) => {
     if (slug === 'locked') throw new ApiError();
     return {
-      signal: { ...signal, slug },
+      signal: {
+        ...signal,
+        slug,
+        ...(slug === 'sample'
+          ? { evidenceUrls: ['https://play.google.com/store/apps/details?id=demo&reviewId=1'] }
+          : {}),
+      },
       scores: [],
       evidence: urls.map((url, id) => ({
         id: String(id),
@@ -76,9 +82,20 @@ async function render(slug) {
 }
 const pageHtml = await render('illustration');
 const gateHtml = await render('locked');
+const sampleHtml = await render('sample');
+assert.ok(!gateHtml.includes('data-signal-proof'));
+const exposure = ts
+  .transpileModule(
+    readFileSync(new URL('../src/app/signals/[slug]/exposure.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }
+  )
+  .outputText.replace('export function observeSignalExposure', 'function observeSignalExposure');
 const browser = await chromium.launch({ channel: 'chrome' });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 640 } });
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 640 },
+    userAgent: 'Mozilla/5.0 Chrome/140',
+  });
   page.setDefaultTimeout(1800);
   const requests = [];
   await page.route('**/*', (route) => {
@@ -98,12 +115,27 @@ try {
   );
   assert.equal(await title.count(), 0);
   assert.equal(await proof.count(), 0);
+  await page.setContent(sampleHtml);
+  assert.equal(await page.locator('[data-signal-proof]').count(), 0);
   await page.setContent(pageHtml);
+  await page.addScriptTag({ content: exposure });
+  const start = () =>
+    page.evaluate(() => {
+      const main = document.querySelector('main');
+      const cleanup = window.observeSignalExposure(main);
+      return Boolean(cleanup);
+    });
+  assert.equal(await start(), false);
+  await page.evaluate(() => Object.defineProperty(navigator, 'webdriver', { value: false }));
+  assert.equal(await start(), true);
   await title.scrollIntoViewIfNeeded();
   await expect(title).toBeInViewport({ ratio: 0.5 });
+  await page.waitForTimeout(1150);
+  assert.equal(await page.locator('main').evaluate((main) => main.signalProofExposed), undefined);
   await proof.scrollIntoViewIfNeeded();
   await expect(proof).toBeInViewport({ ratio: 0.5 });
   assert.equal(await proof.getAttribute('href'), urls[0]);
+  await page.waitForFunction(() => document.querySelector('main').signalProofExposed === true);
   assert.deepEqual(requests, []);
   console.log(
     'Public signal heading and proof visible; gated response excluded. Synthetic QA only.'

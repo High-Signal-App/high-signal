@@ -8,6 +8,7 @@ import { DirectionPill } from '@/components/atoms/DirectionPill';
 import { ConfidenceBadge } from '@/components/atoms/ConfidenceBadge';
 import { MarkdownView } from '@/components/system/MarkdownView';
 import { SignalArticleJsonLd } from '@/components/seo/structured-data';
+import { SignalArticle } from './SignalArticle';
 import { ShareBar } from '@/components/molecules/ShareBar';
 import { HistoryGate } from '@/components/history/HistoryGate';
 import catalog from '@/lib/source-catalog.json';
@@ -169,7 +170,7 @@ export default async function SignalDetail({ params }: { params: Promise<{ slug:
   const bodyMarkdown = markdownWithoutFirstHeading(signal.bodyMd);
 
   return (
-    <main className="mx-auto max-w-4xl px-6 py-16">
+    <SignalArticle eligible={!sample && !!publishedDay && !isProtectedHistoryDay(publishedDay)}>
       {verdict.eligible && (
         <SignalArticleJsonLd
           headline={headline}
@@ -509,6 +510,7 @@ export default async function SignalDetail({ params }: { params: Promise<{ slug:
                   <span className="text-zinc-700">·</span>
                   <a
                     href={e.url}
+                    data-signal-proof={!sample && /^https?:\/\//i.test(e.url) ? '' : undefined}
                     target="_blank"
                     rel="noreferrer"
                     className="truncate text-zinc-300 underline-offset-4 hover:underline"
@@ -612,7 +614,7 @@ export default async function SignalDetail({ params }: { params: Promise<{ slug:
           </table>
         </section>
       )}
-    </main>
+    </SignalArticle>
   );
 }
 
