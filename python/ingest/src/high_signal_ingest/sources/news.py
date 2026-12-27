@@ -233,12 +233,23 @@ def _extract_article_text(html: str, title: str = "") -> str:
     except Exception as exc:
         LOGGER.debug("trafilatura extraction failed: %s", exc)
     try:
-        from newspaper import fulltext
+        # Use the full text extractor's rescue pass without the image-processing
+        # stack. Keep blank lines between paragraphs and reject tiny page chrome
+        # so a stray heading cannot displace a feed summary.
+        import trafilatura
 
-        text = (fulltext(html) or "")[:30_000]
+        recovered = trafilatura.extract(
+            html, include_comments=False, include_tables=False, fast=False
+        )
+        # Repeated paragraphs from boilerplate extraction must not inflate
+        # a short recovery past the minimum substantive-article length.
+        paragraphs = dict.fromkeys((recovered or "").splitlines())
+        text = "\n\n".join(paragraphs)[:30_000]
+        if len(text) < 50:
+            return ""
         return text if article_text_is_aligned(text, title) else ""
     except Exception as exc:
-        LOGGER.debug("newspaper extraction failed: %s", exc)
+        LOGGER.debug("article fallback extraction failed: %s", exc)
         return ""
 
 
