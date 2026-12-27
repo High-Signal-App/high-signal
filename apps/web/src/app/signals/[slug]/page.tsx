@@ -492,14 +492,7 @@ export default async function SignalDetail({ params }: { params: Promise<{ slug:
         <h2 className="font-mono text-[10px] tracking-[0.2em] text-[var(--color-muted)]">
           {sample ? 'original review excerpts and source links' : 'source data used as proof'}
         </h2>
-        <ul
-          className="mt-4 space-y-3"
-          data-signal-proof={
-            process.env.NODE_ENV === 'development' && !sample && evidence.length > 0
-              ? ''
-              : undefined
-          }
-        >
+        <ul className="mt-4 space-y-3">
           {evidence.map((e) => {
             const dataHref = evidenceDataHref(e.sourceType, e.publishedAt);
             const day = evidenceDay(e.publishedAt);
