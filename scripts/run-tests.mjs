@@ -24,6 +24,7 @@ const TSX_SUITES = [
   ['seed-d1-additive', 'scripts/seed-d1.test.ts'],
   ['current-brief', 'apps/web/scripts/current-brief.test.ts'],
   ['reader-capture', 'apps/reader/scripts/capture-brief.test.ts'],
+  ['signal-proof', 'apps/web/scripts/report-proof.test.ts'],
   ['traffic-summary', 'scripts/traffic-summary.test.ts'],
   ['app-health-worker', 'scripts/app-health-worker.test.ts'],
   ['app-health-ping', 'apps/web/scripts/ping.test.ts'],

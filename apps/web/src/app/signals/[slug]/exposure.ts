@@ -26,7 +26,7 @@ function excluded() {
   );
 }
 
-export function observeSignalExposure(article: SignalElement) {
+export function observeSignalExposure(article: SignalElement, onExposure?: () => void) {
   if (window.top !== window || !window.IntersectionObserver || excluded()) return;
   const headline = article.querySelector('h1[data-content-title]');
   const proof = article.querySelector('a[data-signal-proof]');
@@ -67,6 +67,7 @@ export function observeSignalExposure(article: SignalElement) {
     } else {
       article.signalProofExposed = true;
       stop();
+      onExposure?.();
     }
   }
 

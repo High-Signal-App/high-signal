@@ -125,7 +125,9 @@ try {
   const start = () =>
     page.evaluate(() => {
       const main = document.querySelector('main');
-      const cleanup = window.observeSignalExposure(main);
+      const cleanup = window.observeSignalExposure(main, () => {
+        window.exposures = (window.exposures ?? 0) + 1;
+      });
       return Boolean(cleanup);
     });
   assert.equal(await start(), false);
@@ -139,6 +141,7 @@ try {
   await expect(proof).toBeInViewport({ ratio: 0.5 });
   assert.equal(await proof.getAttribute('href'), urls[0]);
   await page.waitForFunction(() => document.querySelector('main').signalProofExposed === true);
+  assert.equal(await page.evaluate(() => window.exposures), 1);
   assert.deepEqual(requests, []);
   console.log(
     'Public signal heading and proof visible; gated response excluded. Synthetic QA only.'
