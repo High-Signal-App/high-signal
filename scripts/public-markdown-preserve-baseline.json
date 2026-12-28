@@ -41,7 +41,7 @@
     "apps/web/src/app/api-docs/page.tsx": "1ea3b8b6d64a53086ebdbfcc1409a632fcba86dd67471c9040fc3718189cc0fc",
     "apps/web/src/app/about/page.tsx": "dcd568be56ebd92b4ffa1e5a95027197ff3037a672f5b396c2df0d735e40cc5f",
     "apps/web/src/app/changelog/page.tsx": "b0e8797aab9d0a8109c642d9d9fc1107b2dfadc0ff01075cab001b48e9f4213a",
-    "apps/web/src/app/privacy/page.tsx": "ab78edc4cbdd0e93bb16c203dc9c00842784b7df379a742736655f865400d41a",
+    "apps/web/src/app/privacy/page.tsx": "6cd6078631c34fb4002943d228a74475db6f4da2d68ed12b6610fa8a7b05d9e8",
     "apps/web/src/app/terms/page.tsx": "8d0f634f9e8997f978487f3265da5e39b8741e900e3c579647cd3cf987698b22",
     "apps/web/src/app/data/records/[id]/page.tsx": "019c3b41e0c704d00690583064f333db0d1b1b2c50567868ebf40c4af14460af",
     "apps/web/src/app/embed/[slug]/page.tsx": "5fe6779c76fd0140ebf068119f4c7f08a85b472b31e44edd4e887f7e8fd0049c",

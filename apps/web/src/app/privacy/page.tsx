@@ -24,7 +24,7 @@ export default function PrivacyPage() {
         ← high signal
       </Link>
       <h1 className="mt-3 text-3xl font-medium tracking-tight text-white">privacy</h1>
-      <p className="mt-4 text-xs text-zinc-500">Last updated: 2026-09-12.</p>
+      <p className="mt-4 text-xs text-zinc-500">Last updated: 2026-12-28.</p>
 
       <h2 className="mt-8 text-base font-semibold text-white">public surfaces</h2>
       <p className="mt-2 text-sm leading-7">
@@ -34,8 +34,14 @@ export default function PrivacyPage() {
 
       <h2 className="mt-8 text-base font-semibold text-white">product analytics</h2>
       <p className="mt-2 text-sm leading-7">
-        App Health browser analytics are off by default. When enabled for diagnostics, App Health
-        measures page views, referring domains, and named reading actions using a short-lived
+        On public signal pages, we send App Health one anonymous event at most per document after
+        the headline and a source link have each been in view for a second. This event omits the
+        article address and uses fresh, single-use identifiers. We skip it when Do Not Track or
+        Global Privacy Control is on.
+      </p>
+      <p className="mt-2 text-sm leading-7">
+        General App Health browser analytics are off by default. When enabled for diagnostics, App
+        Health measures page views, referring domains, and named reading actions using a short-lived
         identifier in your browser session storage. Its tracking events omit query strings, link
         text, form inputs, and account identifiers. We also use PostHog and Microsoft Clarity to
         understand product usage and usability.

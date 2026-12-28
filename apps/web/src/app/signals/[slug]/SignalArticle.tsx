@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import { observeSignalExposure } from './exposure';
+import { canReportProof, reportProof } from './report-proof';
 
 export function SignalArticle({ children, eligible }: { children: ReactNode; eligible: boolean }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (eligible && ref.current) return observeSignalExposure(ref.current);
+    if (eligible && ref.current && canReportProof())
+      return observeSignalExposure(ref.current, reportProof);
   }, [eligible]);
 
   return (
