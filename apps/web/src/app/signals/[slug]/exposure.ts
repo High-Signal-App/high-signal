@@ -1,4 +1,4 @@
-// One ephemeral flag on the mounted article. No IDs, storage, or telemetry.
+// The observer retains only a mounted-article flag. Reporting is delegated to the caller.
 // Seeing a title and then a citation is exposure, never proof of reading.
 type SignalElement = HTMLElement & { signalProofExposed?: true };
 
